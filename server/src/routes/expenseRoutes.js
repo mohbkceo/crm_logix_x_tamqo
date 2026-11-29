@@ -5,7 +5,7 @@ import { assert } from "../errors.js";
 import { pagination, escapeRegex, objectId } from "../services/filters.js";
 import { reportingRange, dateKey } from "../domain/period.js";
 import { expenseSummary } from "../services/analyticsService.js";
-import { P, can, requireBusinesses } from "../authorization.js";
+import { P, can, requireBusinesses, saleScope } from "../authorization.js";
 import { audit } from "../models/security.js";
 import { transaction } from "../services/orderService.js";
 const router = Router();
@@ -24,7 +24,7 @@ router.use(async (req, _res, next) => {
     const expense = await Expense.findById(objectId(id));
     assert(expense, "Expense not found", 404);
     requireBusinesses(req.user, [expense.business]);
-  } else {
+  } else if (req.method !== "GET" || req.query.business !== "ALL") {
     const business =
       req.method === "GET" ? req.query.business : req.body.business;
     assert(
@@ -56,12 +56,11 @@ const schema = z.object({
   paymentMethod: z.enum(["CASH", "BANK", "CARD", "ONLINE"]).default("CASH"),
   note: z.string().max(2000).default(""),
 });
-function filters(q) {
-  assert(
-    ["TAMQO", "LOGIX"].includes(q.business),
-    "Choose Tamqo or Logix expenses.",
-  );
-  const f = { business: q.business, sourceOrderDeletedAt: { $exists: false } };
+function filters(q, user) {
+  const f = {
+    ...(q.business === "ALL" ? saleScope(user) : { business: q.business }),
+    sourceOrderDeletedAt: { $exists: false },
+  };
   if (q.search) f.title = { $regex: escapeRegex(q.search), $options: "i" };
   if (q.addedBy) f["createdBy.userId"] = objectId(q.addedBy);
   if (q.category) f.categoryId = objectId(q.category);
@@ -71,7 +70,7 @@ function filters(q) {
 router.get("/", async (req, res) => {
   const range = reportingRange(req.query),
     f = {
-      ...filters(req.query),
+      ...filters(req.query, req.user),
       expenseDate: { $gte: range.start, $lt: range.end },
     },
     p = pagination(req.query);

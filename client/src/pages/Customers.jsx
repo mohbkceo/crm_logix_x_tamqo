@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
-import { Search, ArrowUpRight, Users, Pencil } from "lucide-react";
-import { api, useApi, params, money, date } from "../api";
-import { Can, P } from "../access";
+import { Link, useSearchParams } from "react-router-dom";
+import { Search, ArrowUpRight, Pencil } from "lucide-react";
+import { api, useApi, params, money, date, useDebounced, human } from "../api";
+import { Can, P, can, useUser, hasBusinessAccess } from "../access";
+import { useBusiness } from "../app/providers/BusinessContext";
 import {
   PageHeader,
   DataTable,
@@ -14,15 +15,32 @@ import {
   Modal,
 } from "../components";
 function CustomerOrders({ customer, onClose }) {
+  const { business } = useBusiness();
+  const user = useUser();
+  const mayViewOrders = can(user, P.orders.viewAll) || can(user, P.orders.viewOwn);
+  const mayViewSales = can(user, P.sales.viewAll) || can(user, P.sales.viewOwn);
+  const tabs = [
+    ...(mayViewOrders ? [["orders", "Orders"]] : []),
+    ...(mayViewOrders && business !== "LOGIX" && hasBusinessAccess(user, "TAMQO") ? [["subscriptions", "Subscriptions"]] : []),
+    ...(mayViewSales ? [["sales", "Direct sales"]] : []),
+    ...(mayViewOrders ? [["activity", "Recent activity"]] : []),
+  ];
+  const [tab, setTab] = useState(tabs[0]?.[0]);
   const [page, setPage] = useState(1),
-    result = useApi("/orders?" + params({ customerId: customer._id, page }));
+    result = useApi(tab ? {
+      orders: "/orders?" + params({ customerId: customer._id, page, context: business }),
+      subscriptions: "/orders?" + params({ customerId: customer._id, page, context: business, subscription: "ALL" }),
+      sales: `/customers/${customer._id}/direct-sales?` + params({ page, context: business }),
+      activity: "/workspace/activity?" + params({ customer: customer._id, page, context: business }),
+    }[tab] : null, { keepPreviousData: false });
   return (
     <Modal title={customer.name} onClose={onClose} wide>
       <div className="modal-body">
         <div className="summary-strip">
           <div>
-            <span>Normalized phone</span>
-            <b>{customer.normalizedPhone}</b>
+            <span>Contact</span>
+            <b><a href={`tel:${customer.normalizedPhone}`}>{customer.phoneA}</a></b>
+            {customer.phoneB && <p>{customer.phoneB}</p>}
           </div>
           <div>
             <span>Lifetime revenue</span>
@@ -33,6 +51,9 @@ function CustomerOrders({ customer, onClose }) {
             <b>{customer.orders || 0}</b>
           </div>
         </div>
+        {tabs.length > 0 && <div className="tabs erp-tabs" role="group" aria-label="Customer workspace">
+          {tabs.map(([key, label]) => <button key={key} aria-pressed={tab === key} className={tab === key ? "active" : ""} onClick={() => { setTab(key); setPage(1); }}>{label}</button>)}
+        </div>}
         <ErrorBox error={result.error} />
         {result.loading ? (
           <Loading />
@@ -41,12 +62,20 @@ function CustomerOrders({ customer, onClose }) {
             <>
               <DataTable
                 rows={result.data.items}
-                columns={[
+                columns={tab === "sales" ? [
+                  { key: "itemName", label: "Item" }, { key: "business", label: "Business" }, { key: "quantity", label: "Quantity" },
+                  { key: "amount", label: "Recorded amount", render: (sale) => money(sale.amount) },
+                  { key: "saleDate", label: "Sale date", render: (sale) => date(sale.saleDate) },
+                ] : tab === "activity" ? [
+                  { key: "order", label: "Order", render: (event) => event.order.orderNumber },
+                  { key: "event", label: "Event", render: (event) => human(event.event.replace(/^TRACKING_/, "")) },
+                  { key: "at", label: "Date", render: (event) => date(event.at) },
+                ] : [
                   {
                     key: "orderNumber",
                     label: "Order",
                     render: (o) => (
-                      <Link className="order-id" to={"/orders/" + o._id}>
+                      <Link className="order-id" to={`/commercial/orders/${o._id}${tab === "subscriptions" ? "?tab=subscription" : ""}`} state={{ returnTo: `/commercial/customers?id=${customer._id}` }}>
                         {o.orderNumber}
                       </Link>
                     ),
@@ -71,6 +100,7 @@ function CustomerOrders({ customer, onClose }) {
                     label: "Created",
                     render: (o) => date(o.createdAt),
                   },
+                  ...(tab === "subscriptions" ? [{ key: "activation", label: "Activation", render: (o) => o.tamqoActivatedAt ? date(o.tamqoActivatedAt) : "No activation recorded" }] : []),
                 ]}
               />
               <Pagination {...result.data} onChange={setPage} />
@@ -82,19 +112,28 @@ function CustomerOrders({ customer, onClose }) {
   );
 }
 export function Customers() {
+  const { business } = useBusiness();
+  const [query, setQuery] = useSearchParams();
+  const id = query.get("id");
   const [search, setSearch] = useState(""),
     [page, setPage] = useState(1),
     [selected, setSelected] = useState(null),
     [editing, setEditing] = useState(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    result = useApi("/customers?" + params({ search, page }));
+    debounced = useDebounced(search.trim()),
+    result = useApi("/customers?" + params({ search: debounced, page, id, context: business }));
+  const active = selected || (id ? result.data?.items[0] : null);
+  function closeProfile() {
+    setSelected(null);
+    if (id) setQuery((current) => { const next = new URLSearchParams(current); next.delete("id"); return next; });
+  }
   async function save(e) {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
-      await api(`/customers/${editing._id}`, {
+      await api(`/customers/${editing._id}?` + params({ context: business }), {
         method: "PATCH",
         body: {
           name: editing.name,
@@ -113,15 +152,9 @@ export function Customers() {
   return (
     <>
       <PageHeader
-        eyebrow="WORKSPACE / CUSTOMERS"
-        title="People behind the orders."
-        description="One customer history, across Tamqo and Logix."
+        title="Customers"
+        description="Contact information and purchase history for customers in this business context."
       />
-      <div className="note">
-        <Users size={16} />
-        Algerian phone numbers are normalized so repeat customers keep one
-        identity.
-      </div>
       <div className="panel">
         <div className="list-toolbar">
           <div className="search-input">
@@ -130,6 +163,7 @@ export function Customers() {
               aria-label="Search customers"
               placeholder="Search by name or phone number…"
               value={search}
+              maxLength={200}
               onChange={(e) => {
                 setSearch(e.target.value);
                 setPage(1);
@@ -190,7 +224,7 @@ export function Customers() {
                     render: (c) => (
                       <div className="row-actions">
                         <button onClick={() => setSelected(c)}>
-                          View orders
+                          View customer
                           <ArrowUpRight size={14} />
                         </button>
                         <Can permission={P.customers.update}>
@@ -215,8 +249,8 @@ export function Customers() {
           )
         )}
       </div>
-      {selected && (
-        <CustomerOrders customer={selected} onClose={() => setSelected(null)} />
+      {active && (
+        <CustomerOrders customer={active} onClose={closeProfile} />
       )}
       {editing && (
         <Modal title="Edit customer" onClose={() => setEditing(null)}>

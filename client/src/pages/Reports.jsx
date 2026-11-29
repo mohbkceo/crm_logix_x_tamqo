@@ -1,4 +1,4 @@
-import { P, Can } from "../access";
+import { P, Can, can, hasBusinessAccess, useUser } from "../access";
 import { api } from "../api";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -58,6 +58,13 @@ const sections = [
   "Delivery",
   "Timing",
 ];
+const reportModes = {
+  business: ["Business Analytics", ["Overview"]],
+  sales: ["Sales Analytics", ["Trends", "Order performance", "Customers", "Products & plans", "Sources", "Geography", "Payments"]],
+  operations: ["Operations Analytics", ["Delivery", "Timing"]],
+  partnership: ["Partnership", sections],
+  finance: ["Finance overview", ["Finance"]],
+};
 function MetricRows({ metrics, keys, format }) {
   return (
     <div className="metric-rows">
@@ -145,14 +152,16 @@ function Trend({ rows }) {
     />
   );
 }
-export function Reports({ scope }) {
+export function Reports({ scope, mode = "business" }) {
+  const user = useUser();
+  const [title, reportSections] = reportModes[mode];
   const employees = useApi("/employees");
   const [period, setPeriod] = useState({
       period: "30d",
       start: dateInput(),
       end: dateInput(),
     }),
-    [tab, setTab] = useState("Overview"),
+    [tab, setTab] = useState(reportSections[0]),
     [filters, setFilters] = useState({}),
     [showFilters, setShowFilters] = useState(false),
     [definitions, setDefinitions] = useState(false);
@@ -160,14 +169,11 @@ export function Reports({ scope }) {
   const report = useApi(
     `/analytics/${scope}?${params({ ...period, ...filters })}`,
   );
+  const issues = useApi(mode === "operations" && scope !== "tamqo" && hasBusinessAccess(user, "LOGIX") &&
+    can(user, P.tracking.view) && can(user, P["tracking.issue"].view)
+      ? "/workspace/issue-metrics?" + params({ ...period, context: scope.toUpperCase() }) : null);
   const data = report.data,
     m = data?.metrics;
-  const title =
-    scope === "all"
-      ? "Business overview"
-      : scope === "partnership"
-        ? "Better, together."
-        : `${scope === "tamqo" ? "Tamqo" : "Logix"} analytics`;
   const cards =
     scope === "partnership"
       ? [
@@ -219,17 +225,13 @@ export function Reports({ scope }) {
     <>
       <PageHeader
         eyebrow={
-          scope === "all"
-            ? "YOUR BUSINESS, AT A GLANCE"
-            : `BUSINESSES / ${scope.toUpperCase()}`
+          scope === "all" ? undefined : human(scope)
         }
         title={title}
         description={
-          scope === "all"
-            ? "A clear view of your orders, revenue, and what comes next."
-            : scope === "partnership"
-              ? "Combined orders. Separate contributions. Shared growth."
-              : `Performance across ${human(scope)} orders and its share of partnership orders.`
+          mode === "finance" ? "Recorded sales, payments, expenses, and balances."
+            : scope === "partnership" ? "Partnership orders and each business’s realized contribution."
+            : `Performance for ${scope === "all" ? "all authorized businesses" : human(scope)}.`
         }
       >
         <Can permission={P.analytics.export}>
@@ -240,7 +242,7 @@ export function Reports({ scope }) {
         </Can>
         {["tamqo", "logix"].includes(scope) && (
           <Can permission={P.expenses.view}>
-            <Link className="primary" to={`/${scope}/expenses`}>
+            <Link className="primary" to="/finance/expenses">
               <Receipt size={15} />
               Expenses
             </Link>
@@ -336,8 +338,11 @@ export function Reports({ scope }) {
       ) : (
         data && (
           <>
-            <div className="metrics-grid">
-              {cards.map(([label, key, format, Icon]) => (
+            {mode !== "finance" && <div className="metrics-grid">
+              {(mode === "operations" ? [
+                ["Confirmation rate", "confirmationRate", "percent"], ["Delivery success", "deliverySuccessRate", "percent"],
+                ["Cancellation rate", "cancellationRate", "percent"], ["Return rate", "returnRate", "percent"],
+              ] : cards.slice(0, scope === "partnership" ? 7 : 5)).map(([label, key, format, Icon]) => (
                 <Metric
                   key={key}
                   label={label}
@@ -346,18 +351,40 @@ export function Reports({ scope }) {
                   icon={Icon}
                 />
               ))}
-            </div>
-            <div className="tabs">
-              {sections.map((s) => (
+            </div>}
+            {reportSections.length > 1 && <div className="tabs erp-tabs" role="group" aria-label="Report views">
+              {reportSections.map((s) => (
                 <button
                   key={s}
+                  aria-pressed={tab === s}
                   className={tab === s ? "active" : ""}
                   onClick={() => setTab(s)}
                 >
                   {s}
                 </button>
               ))}
-            </div>
+            </div>}
+            {tab === "Finance" && <>
+              <Panel title="Selected period" subtitle="Product sales exclude shipping. Payment figures show whole orders, including partnership orders.">
+                <MetricRows metrics={m} format="money" keys={[
+                  "grossSales", "realizedOrderRevenue", "directSalesRevenue", "onlinePayments",
+                  "courierCollections", "amountOutstanding", "totalRefunded",
+                  ...(m.totalExpenses === undefined ? [] : ["totalExpenses"]),
+                ]} />
+              </Panel>
+              {data.balance && <Panel title="Recorded balance" subtitle="All-time net realized revenue and direct sales minus recorded expenses.">
+                <MetricRows metrics={data.balance} keys={["currentBalance", "totalRevenue", "totalExpenses"]} format="money" />
+              </Panel>}
+            </>}
+            {tab === "Trends" && <Panel title="Sales over time" subtitle="Product revenue and direct sales across the selected reporting period.">
+              <Trend rows={data.trend} />
+            </Panel>}
+            {mode === "operations" && <>
+              <ErrorBox error={issues.error} />
+              {issues.data && <Panel title="Reported issues" subtitle="Current state of authorized reports opened in the selected period.">
+                <MetricRows metrics={issues.data} keys={["reported", "open", "blocking", "resolved"]} />
+              </Panel>}
+            </>}
             {tab === "Overview" && (
               <>
                 {data.balance && (
@@ -445,7 +472,7 @@ export function Reports({ scope }) {
                           "FAILED_DELIVERY",
                         ],
                       ].map(([label, key, status], i) => (
-                        <Link to={`/orders?status=${status}`} key={key}>
+                        <Link to={`/commercial/orders?status=${status}`} key={key}>
                           <span>
                             <i
                               style={{
@@ -466,7 +493,7 @@ export function Reports({ scope }) {
                         </Link>
                       ))}
                     </div>
-                    <Link className="pipeline-link" to="/orders">
+                    <Link className="pipeline-link" to="/commercial/orders">
                       Manage orders
                       <ArrowUpRight size={14} />
                     </Link>

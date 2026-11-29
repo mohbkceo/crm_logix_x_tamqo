@@ -30,6 +30,7 @@ import {
   requireBusinesses,
   requireOwnOrAll,
   orderScope,
+  orderContext,
 } from "../authorization.js";
 import { deliveryService } from "../services/delivery/deliveryService.js";
 import { supportsReadiness } from "../services/delivery/deliveryProviderFactory.js";
@@ -120,21 +121,43 @@ router.get("/", async (req, res) => {
       $and: [
         orderFilter(req.query),
         orderScope(req.user, !can(req.user, P.orders.viewAll), req.query.deleted === "only"),
+        orderContext(req.user, req.query.context),
       ],
     },
     p = pagination(req.query);
   if (req.query.deleted === "only")
     filter.$and[0].deletedAt = { $exists: true };
-  if (req.query.tracking) {
-    const ids = await Shipment.find({
-      tracking: { $regex: escapeRegex(req.query.tracking), $options: "i" },
-    }).distinct("orderId");
-    filter._id = { $in: ids };
+  if (req.query.work) {
+    const view = z.enum(["attention", "assigned", "available", "progress", "completed"]).parse(req.query.work);
+    const liveStatus = { $nin: ["DELIVERED", "RETURNED", "CANCELLED"] };
+    const views = {
+      attention: { $or: [
+        { status: "NEW" }, { status: "FAILED_DELIVERY" },
+        { status: { $in: ["CONFIRMED", "PREPARING", "DELIVERED"] }, tamqoActivatedAt: null, "items.business": "TAMQO" },
+      ] },
+      assigned: { "createdBy.userId": req.user._id, status: liveStatus },
+      available: can(req.user, P.orders.confirm) ? { status: "NEW" } : { _id: { $exists: false } },
+      progress: { status: { $nin: ["NEW", "DELIVERED", "RETURNED", "CANCELLED"] } },
+      completed: { status: { $in: ["DELIVERED", "RETURNED", "CANCELLED"] } },
+    };
+    filter.$and.push(views[view]);
+  }
+  if (req.query.tracking || req.query.search) {
+    const trackingRegex = { $regex: escapeRegex(req.query.tracking || req.query.search), $options: "i" };
+    if (req.query.tracking) {
+      const ids = await Shipment.find({ tracking: trackingRegex }).distinct("orderId");
+      filter._id = { $in: ids };
+    } else {
+      const orderFields = filter.$and[0].$or;
+      delete filter.$and[0].$or;
+      const ids = await Shipment.find({ tracking: trackingRegex }).distinct("orderId");
+      filter.$or = [...orderFields, { _id: { $in: ids } }];
+    }
   }
   const [items, total] = await Promise.all([
     Order.find(filter)
       .select("-originalData -statusHistory")
-      .sort({ createdAt: -1, _id: -1 })
+      .sort({ createdAt: req.query.work && req.query.work !== "completed" ? 1 : -1, _id: -1 })
       .skip(p.skip)
       .limit(p.limit)
       .lean(),
@@ -172,16 +195,18 @@ router.get("/:id", async (req, res) => {
     .select("integrationType apiProvider capabilities config.abex.states")
     .lean();
   const productionOrder = eligible(order);
-  let productionReady = productionOrder && can(req.user, P.tracking.view) &&
+  const trackingAvailable = productionOrder && can(req.user, P.tracking.view) &&
+    Boolean(await Order.exists({ ...trackingScope(req.user), _id: order._id }));
+  const productionReady = trackingAvailable &&
     supportsReadiness(deliveryAgency, shipment) &&
     shipment?.tracking && String(shipment.agencyId) === String(order.delivery.agencyId) &&
     stageTargets(req.user, order, shipment).includes('READY_TO_SHIP');
-  if (productionReady) productionReady = Boolean(await Order.exists({ ...trackingScope(req.user), _id: order._id }));
   if (deliveryAgency) delete deliveryAgency.config;
   res.json({
     ...order,
     shipment,
     deliveryAgency,
+    trackingAvailable,
     allowedStatuses: STATUSES.filter((s) =>
       s === 'READY_TO_SHIP' && productionOrder ? Boolean(productionReady) : canTransition(order.status, s, order.businessType),
     ),
@@ -201,14 +226,18 @@ router.post("/:id/refund", async (req, res) => {
     allocation: z.enum(["LOGIX", "TAMQO", "WHOLE"]).optional() }).parse(req.body);
   res.json(await refundOrder(req.params.id, body, req.actor));
 });
-router.get("/:id/timeline", async (req, res) =>
-  res.json(
-    await OrderEvent.find({ orderId: req.params.id })
-      .select("-data")
-      .sort({ createdAt: 1, _id: 1 })
-      .lean(),
-  ),
-);
+router.get("/:id/timeline", async (req, res) => {
+  const filter = { orderId: req.params.id };
+  const query = OrderEvent.find(filter).select("-data");
+  if (req.query.page === undefined && req.query.limit === undefined)
+    return res.json(await query.sort({ createdAt: 1, _id: 1 }).lean());
+  const { page, skip, limit } = pagination(req.query);
+  const [items, total] = await Promise.all([
+    query.sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
+    OrderEvent.countDocuments(filter),
+  ]);
+  res.json({ items, total, page, limit });
+});
 router.post("/:id/confirm", async (req, res) =>
   res.json(await transition(req.params.id, "CONFIRMED", req.actor)),
 );

@@ -35,7 +35,7 @@ function actionLabel(row, ready) {
   return row.existingOrderId ? "Update existing" : "Import";
 }
 
-export function ImportData() {
+export function ImportData({ heading }) {
   const user = useUser();
   const history = useApi("/imports/orders/history");
   const inputRef = useRef(null);
@@ -251,6 +251,7 @@ export function ImportData() {
   return (
     <>
       <PageHeader
+        heading={heading}
         eyebrow="WORKSPACE / SETTINGS / IMPORT DATA"
         title="Bring external orders into the workspace."
         description="Analyze LOGIX and TAMQO Excel exports, resolve mappings, then import only the rows you approve."

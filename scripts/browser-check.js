@@ -1,4 +1,4 @@
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import assert from "node:assert/strict";
@@ -62,9 +62,9 @@ try {
     .getByLabel("Password")
     .fill(process.env.BOOTSTRAP_SUPER_ADMIN_PASSWORD);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByText("Connected workspace").waitFor();
+  await page.getByRole("heading", { name: "Workspace overview" }).waitFor();
   for (const [route, heading] of [
-    ["/settings/users", "Users"],
+    ["/settings/users", "Employees"],
     ["/settings/agencies", "Delivery agencies"],
     ["/settings/registration", "Registration security"],
     ["/settings/audit", "Audit log"],
@@ -180,7 +180,7 @@ try {
     .waitFor();
   assert.equal(await unresolvedCheckbox.isChecked(), true);
   await goto("/");
-  await page.getByText("Your sales story starts here").waitFor();
+  await page.getByRole("link", { name: /Awaiting confirmation/ }).waitFor();
   await page.screenshot({
     path: path.join(output, "overview-empty.png"),
     fullPage: true,
@@ -224,27 +224,20 @@ try {
   assert.equal(order.businessType, "PARTNERSHIP");
   assert.equal(order.productRevenue, 11000);
   assert.equal(order.payment.amountToCollect, 500);
-  await page.waitForURL("**/orders/" + order._id);
+  await page.waitForURL("**/commercial/orders/" + order._id);
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await page.getByRole("button", { name: "Prepare", exact: true }).waitFor();
   await page.getByRole("button", { name: "Prepare", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Mark ready to ship", exact: true })
-    .waitFor();
-  await page
-    .getByRole("button", { name: "Mark ready to ship", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Mark Shipped", exact: true })
-    .waitFor();
-  await page.getByRole("button", { name: "Mark Shipped", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Mark Delivered", exact: true })
-    .waitFor();
-  await page
-    .getByRole("button", { name: "Mark Delivered", exact: true })
-    .click();
+  await page.getByText("Preparing", { exact: true }).first().waitFor();
+  assert.equal(await page.getByRole("button", { name: "Mark ready to ship", exact: true }).count(), 0);
+  // Readiness browser coverage exercises the actual verified courier write.
+  // Here, persist the resulting courier transitions without external dispatch.
+  const { transition } = await import("../server/src/services/orderService.js");
+  for (const status of ["READY_TO_SHIP", "SHIPPED", "DELIVERED"])
+    await transition(order._id, status, "courier");
+  await goto("/orders/" + order._id + "?tab=activity");
   await page.getByText("SHIPPED → DELIVERED", { exact: true }).waitFor();
+  await page.getByRole("group", { name: "Order workspace" }).getByRole("button", { name: "Finance", exact: true }).click();
   await page
     .getByRole("button", { name: "Record courier collection", exact: true })
     .click();
@@ -258,6 +251,7 @@ try {
     fullPage: true,
   });
   await goto("/tamqo");
+  await goto("/intelligence/sales");
   await page.getByRole("button", { name: "Customers", exact: true }).click();
   await page.getByText("Browser QA Customer", { exact: true }).waitFor();
   for (const tab of [
@@ -266,12 +260,14 @@ try {
     "Sources",
     "Geography",
     "Payments",
-    "Delivery",
-    "Timing",
   ]) {
     await page.getByRole("button", { name: tab, exact: true }).click();
     assert.equal(await page.locator(".error").count(), 0, tab);
   }
+  await goto("/intelligence/operations");
+  await page.getByRole("button", { name: "Delivery", exact: true }).click();
+  await page.getByRole("button", { name: "Timing", exact: true }).click();
+  await page.getByRole("heading", { name: "Order lifecycle" }).waitFor();
   await goto("/tamqo/expenses");
   await page.getByRole("button", { name: "Add expense", exact: true }).click();
   await page.getByLabel("Title", { exact: true }).fill("QA Hosting");
@@ -290,7 +286,7 @@ try {
   await page.getByText("QA Hosting", { exact: true }).waitFor();
   await goto("/logix/expenses");
   assert.equal(await page.getByText("QA Hosting", { exact: true }).count(), 0);
-  await goto("/settings");
+  await goto("/catalog/plans?context=TAMQO");
   await page.getByRole("button", { name: "Add plan", exact: true }).click();
   await page.getByLabel("Name", { exact: true }).fill("QA Annual");
   await page.getByLabel("Price (DA)", { exact: true }).fill("9000");
@@ -298,9 +294,7 @@ try {
   await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   await page.getByText("QA Annual", { exact: true }).waitFor();
-  await page
-    .getByRole("button", { name: "Order sources", exact: true })
-    .click();
+  await goto("/settings/general");
   await page.getByRole("button", { name: "Add source", exact: true }).click();
   await page.getByLabel("Name", { exact: true }).fill("QA Website");
   await page.getByRole("button", { name: "Save changes", exact: true }).click();
@@ -326,13 +320,13 @@ try {
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   await page.getByText("550 DA", { exact: true }).first().waitFor();
   await goto("/customers");
-  await page.getByRole("button", { name: "View orders", exact: true }).click();
+  await page.getByRole("button", { name: "View customer", exact: true }).click();
   await page
     .getByRole("dialog")
     .getByText(order.orderNumber, { exact: true })
     .waitFor();
   await page.getByRole("button", { name: "Close dialog", exact: true }).click();
-  await goto("/orders");
+  await goto("/orders?context=ALL");
   await page.getByLabel("Business filter").selectOption("PARTNERSHIP");
   await page.getByText(order.orderNumber, { exact: true }).waitFor();
   await page.getByRole("button", { name: "More filters", exact: true }).click();
@@ -343,6 +337,48 @@ try {
     path: path.join(output, "partnership-analytics.png"),
     fullPage: true,
   });
+  await goto("/workspace");
+  await page.getByLabel("Business context").selectOption("TAMQO");
+  await expect(page.getByRole("link", { name: "Subscriptions", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Production", exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel("Business context")).toHaveValue("TAMQO");
+  await page.keyboard.press("Control+k");
+  const command = page.getByRole("dialog", { name: "Search workspace" });
+  await expect(command.getByRole("searchbox")).toBeFocused();
+  await command.getByRole("searchbox").fill(order.orderNumber);
+  await command.getByRole("link", { name: new RegExp(order.orderNumber) }).click();
+  await expect(page.getByRole("heading", { name: order.orderNumber })).toBeVisible();
+  await expect(command).toBeHidden();
+  await page.getByLabel("Business context").selectOption("LOGIX");
+  await expect(page.getByRole("link", { name: "Subscriptions", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Production", exact: true })).toBeVisible();
+  await page.getByLabel("Business context").selectOption("ALL");
+  const { createOrder } = await import("../server/src/services/orderService.js");
+  const plan = await TamqoPlan.findOne({ name: "3 Months" });
+  const digital = await createOrder({
+    customer: { name: "Browser Digital Customer", phoneA: "0550991122" },
+    location: { wilayaId: String(browserWilaya._id), commune: "Alger Centre", address: "22 Test Street" },
+    items: [{ business: "TAMQO", catalogItemId: String(plan._id), quantity: 1 }],
+    delivery: { type: "HOME", exchange: false },
+    payment: { method: "COD", amountPaidOnline: 0 },
+  });
+  await goto("/orders?status=NEW");
+  await page.getByRole("checkbox", { name: `Select ${digital.orderNumber}`, exact: true }).check();
+  await page.getByRole("button", { name: "Confirm selected", exact: true }).click();
+  await page.getByRole("dialog", { name: "Confirm selected orders" }).getByRole("button", { name: "Confirm orders", exact: true }).click();
+  await expect(page.getByText("1 confirmed.", { exact: true })).toBeVisible();
+  await goto(`/orders/${digital._id}?tab=subscription`);
+  const digitalTabs = page.getByRole("group", { name: "Order workspace" });
+  await expect(digitalTabs.getByRole("button", { name: "Subscription", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(digitalTabs.getByRole("button", { name: "Production", exact: true })).toHaveCount(0);
+  await expect(digitalTabs.getByRole("button", { name: "Delivery", exact: true })).toHaveCount(0);
+
+  await page.setViewportSize({ width: 830, height: 1000 });
+  await goto("/workspace");
+  await expect(page.getByRole("link", { name: /Awaiting confirmation/ })).toBeVisible();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+
   await goto("/");
   await page.screenshot({
     path: path.join(output, "overview-populated.png"),
@@ -350,6 +386,11 @@ try {
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await goto("/");
+  const toggle = page.getByRole("button", { name: "Toggle navigation" });
+  await toggle.click();
+  await expect(page.getByRole("dialog", { name: "Workspace navigation" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(toggle).toBeFocused();
   await page.screenshot({
     path: path.join(output, "mobile-overview.png"),
     fullPage: true,
@@ -358,10 +399,10 @@ try {
     document: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
     main: document.querySelector(".main-shell").getBoundingClientRect().width,
-    metric: document.querySelector(".metric").getBoundingClientRect().width,
+    queue: document.querySelector(".erp-queue-list a").getBoundingClientRect().width,
   }));
   assert.ok(width.document <= width.viewport + 1, JSON.stringify(width));
-  assert.ok(width.main >= 380 && width.metric >= 160, JSON.stringify(width));
+  assert.ok(width.main >= 380 && width.queue >= 160, JSON.stringify(width));
   assert.deepEqual(errors, []);
   console.log(
     "Browser verification passed: Import Data route, order creation, fulfillment, collection, analytics tabs, expense CRUD/filtering, business isolation, catalog/source/shipping configuration, customer history, order filters, mobile layout.",

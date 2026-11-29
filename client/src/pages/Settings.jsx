@@ -1,6 +1,6 @@
 import { P, Can, can, useUser } from "../access";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import {
   Plus,
   Pencil,
@@ -9,8 +9,6 @@ import {
   Check,
   ShieldCheck,
   RefreshCw,
-  FileSpreadsheet,
-  Radio,
 } from "lucide-react";
 import { api, useApi, useConfig, money, human } from "../api";
 import {
@@ -22,7 +20,7 @@ import {
   Modal,
   Badge,
 } from "../components";
-import { TelegramSettings } from "./TelegramSettings";
+import { useBusiness } from "../app/providers/BusinessContext";
 const resources = [
   ["plans", "Tamqo plans"],
   ["products", "Logix products"],
@@ -30,10 +28,11 @@ const resources = [
   ["wilayas", "Wilayas & shipping"],
   ["expense-categories", "Expense categories"],
   ["delivery", "Delivery integration"],
-  ["telegram", "Telegram"],
 ];
-export function Settings() {
+export function Settings({ mode = "general" }) {
   const user = useUser();
+  const { business, options } = useBusiness();
+  const [search, setSearch] = useSearchParams();
   const resourcePermissions = {
     plans: P.tamqoPlans.manage,
     products: P.logixProducts.manage,
@@ -41,17 +40,29 @@ export function Settings() {
     wilayas: P.wilayas.manage,
     "expense-categories": P.settings.manage,
     delivery: P.deliveryAgencies.view,
-    telegram: P.settings.view,
   };
+  const readPermissions = {
+    plans: P.tamqoPlans.view,
+    products: P.logixProducts.view,
+    sources: P.sources.view,
+    wilayas: P.wilayas.view,
+  };
+  const tabs = resources.filter(([key]) => (mode === "general" ? ["sources", "wilayas", "expense-categories"].includes(key) : key === mode)
+    && (can(user, resourcePermissions[key]) || can(user, readPermissions[key])));
   const config = useConfig(),
-    delivery = useApi("/delivery/status"),
-    [tab, setTab] = useState("plans"),
+    delivery = useApi(mode === "delivery" ? "/delivery/status" : null),
+    [selected, setTab] = useState(null),
     [editing, setEditing] = useState(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [message, setMessage] = useState("");
-  const rows = config.data?.[tab] || [],
-    label = resources.find((r) => r[0] === tab)?.[1];
+  const [tab, label] = tabs.find(([key]) => key === selected) || tabs[0] || [];
+  const id = search.get("id");
+  const rows = (config.data?.[tab] || []).filter((row) => (!id || row._id === id) &&
+    (tab !== "expense-categories" || business === "ALL" || row.business === business));
+  const canManage = can(user, resourcePermissions[tab]);
+  const canReorder = canManage && !id && tab !== "wilayas" &&
+    (tab !== "expense-categories" || (user.role === "SUPER_ADMIN" && business === "ALL"));
   async function save(e) {
     e.preventDefault();
     setBusy(true);
@@ -117,7 +128,7 @@ export function Settings() {
             ? { isDefault: false }
             : tab === "wilayas"
               ? { agencyId: "", homeShippingPrice: 0, deskShippingPrice: 0 }
-              : { business: "TAMQO" }),
+              : { business: business === "ALL" ? options[1] : business }),
     });
   }
   async function test(path) {
@@ -138,16 +149,9 @@ export function Settings() {
   }
   return (
     <>
-      <PageHeader
-        eyebrow="WORKSPACE / SETTINGS"
-        title="Make it work your way."
-        description="Manage your catalog, shipping prices, sources, and expense categories."
-      />
-      <div className="tabs">
-        {['ADMIN', 'SUPER_ADMIN'].includes(user.role) && (can(user, P['tracking.settings'].manage) || can(user, P['tracking.issueTypes'].manage)) && <Link to="/settings/tracking">Tracking · Issue Types</Link>}
-        {resources
-          .filter(([key]) => can(user, resourcePermissions[key]))
-          .map(([key, label]) => (
+      {mode !== "delivery" && <PageHeader title={mode === "general" ? "General settings" : mode === "plans" ? "Subscription Plans" : "Products"} />}
+      {tabs.length > 1 && <div className="tabs erp-tabs">
+        {tabs.map(([key, label]) => (
             <button
               key={key}
               className={key === tab ? "active" : ""}
@@ -155,22 +159,16 @@ export function Settings() {
                 setTab(key);
                 setError("");
                 setMessage("");
+                setEditing(null);
               }}
             >
               {label}
             </button>
           ))}
-        {can(user, P.imports.view) && (
-          <Link to="/settings/import-data">
-            <FileSpreadsheet size={15} /> Import data
-          </Link>
-        )}
-        {can(user, P.deliverySync.view) && (
-          <Link to="/settings/delivery-sync">
-            <Radio size={15} /> Delivery Synchronization
-          </Link>
-        )}
-      </div>
+      </div>}
+      {id && <div className="list-toolbar"><button onClick={() => setSearch((current) => {
+        const next = new URLSearchParams(current); next.delete("id"); return next;
+      })}>Show all records</button></div>}
       <ErrorBox error={error} />
       {message && (
         <div className="success">
@@ -178,9 +176,7 @@ export function Settings() {
           {message}
         </div>
       )}
-      {tab === "telegram" ? (
-        <TelegramSettings />
-      ) : tab !== "delivery" ? (
+      {tab !== "delivery" ? (
         <Panel
           title={label}
           subtitle={
@@ -189,7 +185,7 @@ export function Settings() {
               : "Changes apply to new orders. Existing order snapshots stay intact."
           }
           action={
-            <Can permission={resourcePermissions[tab]}>
+            <Can permission={tab === "expense-categories" && options.length < 2 ? [] : resourcePermissions[tab]}>
               <button className="primary" onClick={create}>
                 <Plus size={15} />
                 Add{" "}
@@ -237,12 +233,12 @@ export function Settings() {
                         r.isDefault ? (
                           <Badge tone="delivered">Default</Badge>
                         ) : (
-                          <button
+                          canManage ? <button
                             disabled={busy || !r.active}
                             onClick={() => update(r, { isDefault: true })}
                           >
                             Make default
-                          </button>
+                          </button> : "—"
                         ),
                     },
                   ]
@@ -280,12 +276,12 @@ export function Settings() {
                   </Badge>
                 ),
               },
-              {
+              ...(canManage ? [{
                 key: "actions",
                 label: "Manage",
                 render: (r) => (
                   <div className="row-actions">
-                    {tab !== "wilayas" && (
+                    {canReorder && (
                       <>
                         <button
                           disabled={busy || rows.indexOf(r) === 0}
@@ -323,7 +319,7 @@ export function Settings() {
                     </button>
                   </div>
                 ),
-              },
+              }] : []),
             ]}
           />
         </Panel>
@@ -364,13 +360,13 @@ export function Settings() {
             )}
             <ErrorBox error={delivery.error} />
             <div className="row-actions">
-              <button
+              {user.role === "SUPER_ADMIN" && <Can permission={P.deliveryAgencies.testConnection}><button
                 disabled={busy || !delivery.data?.configured}
                 onClick={() => test("test")}
               >
                 <ShieldCheck size={15} />
                 Test connection
-              </button>
+              </button></Can>}
               <Can permission={P.deliverySync.run}>
                 <button
                   disabled={busy}
@@ -443,8 +439,7 @@ export function Settings() {
                     setEditing({ ...editing, business: e.target.value })
                   }
                 >
-                  <option>TAMQO</option>
-                  <option>LOGIX</option>
+                  {options.filter((option) => option !== "ALL" && (business === "ALL" || option === business)).map((option) => <option key={option}>{option}</option>)}
                 </select>
               </Field>
             )}

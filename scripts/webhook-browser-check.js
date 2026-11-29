@@ -101,7 +101,7 @@ try {
     .getByLabel("Password")
     .fill(process.env.BOOTSTRAP_SUPER_ADMIN_PASSWORD);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByText("Connected workspace").waitFor();
+  await page.getByRole("heading", { name: "Workspace overview" }).waitFor();
   await page.goto(`${process.env.CLIENT_URL}/settings/delivery-sync`);
   await expect(
     page.getByRole("heading", {

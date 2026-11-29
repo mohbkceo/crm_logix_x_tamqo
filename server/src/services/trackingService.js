@@ -751,6 +751,26 @@ export async function listTracking(user, query, now = new Date()) {
     filter = trackingScope(user),
     p = pagination(q);
   filter.$and.push(lifecycleFilter(q));
+  if (q.context === "TAMQO") return { items: [], total: 0, page: p.page, limit: p.limit, tagCounts: {} };
+  if (q.order) filter.$and.push({ _id: objectId(q.order) });
+  const active = { status: { $nin: ["DELIVERED", "RETURNED", "CANCELLED"] }, deletedAt: { $exists: false } };
+  if (q.department === "design") filter.$and.push(active, { "tracking.stage": "PREPARING" });
+  if (q.department === "production") filter.$and.push(active, { "tracking.stage": "AT_PRODUCTION" });
+  if (q.work) {
+    const stages = {
+      attention: { $or: [{ "tracking.openIssues": { $gt: 0 } }, { status: "FAILED_DELIVERY" }] },
+      assigned: quickTagFilters(user, now).MY_ORDERS,
+      available: { $or: [
+        ...(user.operationalRoles?.includes("DESIGNER") ? [{ "tracking.stage": "PREPARING", "tracking.designerId": null }] : []),
+        ...(user.operationalRoles?.some((role) => ["PRODUCTION", "PRODUCTION_MANAGER"].includes(role)) ? [{ "tracking.stage": "AT_PRODUCTION", "tracking.productionId": null }] : []),
+      ] },
+      progress: { "tracking.stage": { $in: ["PREPARING", "AT_PRODUCTION"] } },
+      completed: { status: { $in: ["DELIVERED", "RETURNED", "CANCELLED"] } },
+    };
+    if (q.work === "available" && !stages.available.$or.length)
+      return { items: [], total: 0, page: p.page, limit: p.limit, tagCounts: {} };
+    filter.$and.push(stages[q.work], q.work === "completed" ? { deletedAt: { $exists: false } } : active);
+  }
   if (q.business) filter.$and.push({ businessType: q.business });
   if (q.stage === "LEGACY_UNINITIALIZED")
     filter.$and.push({
@@ -775,7 +795,8 @@ export async function listTracking(user, query, now = new Date()) {
       },
     });
   const pipeline = [{ $match: filter }];
-  if (q.search || q.courierStatus || q.attention === "internal") {
+  const internal = q.attention === "internal" || ["design", "production"].includes(q.department);
+  if (q.search || q.courierStatus || internal || q.department === "delivery") {
     pipeline.push({
       $lookup: {
         from: Shipment.collection.name,
@@ -799,9 +820,17 @@ export async function listTracking(user, query, now = new Date()) {
         },
       });
     }
-    if (q.courierStatus)
+    if (q.department === "delivery") {
+      const statuses = q.courierStatus ? [q.courierStatus] : COURIER_STAGES.filter((s) => s !== "CANCELLED");
+      const options = [{ status: { $in: statuses } }, { "parcel.status": { $in: statuses } }];
+      if (statuses.includes("READY_TO_SHIP")) options.push({
+        "tracking.stage": "READY_TO_SHIP", status: { $in: ["NEW", "CONFIRMED", "PREPARING"] },
+        "parcel.status": { $nin: COURIER_STAGES.filter((s) => s !== "READY_TO_SHIP") },
+      });
+      pipeline.push({ $match: { deletedAt: { $exists: false }, $or: options } });
+    } else if (q.courierStatus)
       pipeline.push({ $match: { "parcel.status": q.courierStatus } });
-    if (q.attention === "internal")
+    if (internal)
       pipeline.push({ $match: internalQueueFilter });
   }
   const predicates = quickTagFilters(user, now),
@@ -850,7 +879,7 @@ export async function listTracking(user, query, now = new Date()) {
       {
         $sort: {
           ...(q.sort === "issuesFirst"
-            ? { _hasIssues: -1, _salesAttention: -1 }
+            ? { "tracking.blockingIssues": -1, _hasIssues: -1, _salesAttention: -1, "tracking.important": -1 }
             : {}),
           createdAt: direction,
           _id: direction,

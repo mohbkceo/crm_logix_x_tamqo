@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { hasBusinessAccess, useUser } from "../access";
 import { api, human, money, params, useApi, useConfig } from "../api";
@@ -12,6 +12,7 @@ import {
 } from "../components";
 import { OptionalImagePreview } from "../MediaGallery";
 import { findAbexCommune } from "../../../shared/abexTerritories.js";
+import { useBusiness } from "../app/providers/BusinessContext";
 
 const businesses = ["TAMQO", "LOGIX"];
 const currentRequest = { keepPreviousData: false };
@@ -200,6 +201,8 @@ export function OrderForm() {
 function OrderEditor({ original }) {
   const user = useUser();
   const navigate = useNavigate();
+  const routeLocation = useLocation();
+  const { business: context } = useBusiness();
   const { data: config } = useConfig();
   const [form, setForm] = useState(() => initialForm(original, config));
   const [communeWilaya, setCommuneWilaya] = useState(form.location.wilayaId);
@@ -609,8 +612,8 @@ function OrderEditor({ original }) {
             }).catch(() => {});
         }
       }
-      navigate("/orders/" + order._id, {
-        state: { shipmentSync: order.shipmentSync, imageWarning },
+      navigate(`/commercial/orders/${order._id}${routeLocation.state?.detailTab && routeLocation.state.detailTab !== "overview" ? "?tab=" + routeLocation.state.detailTab : ""}`, {
+        state: { ...routeLocation.state, shipmentSync: order.shipmentSync, imageWarning },
       });
     } catch (error) {
       // The form keeps everything that was entered. Only the message changes.
@@ -661,7 +664,7 @@ function OrderEditor({ original }) {
 
   return (
     <div className="order-entry">
-      <Link className="back-link" to={id ? `/orders/${id}` : "/orders"}>
+      <Link className="back-link" to={id ? `/commercial/orders/${id}${routeLocation.state?.detailTab ? "?tab=" + routeLocation.state.detailTab : ""}` : "/commercial/orders"} state={routeLocation.state}>
         <ArrowLeft size={16} aria-hidden="true" />
         Back to {id ? "order" : "orders"}
       </Link>
@@ -755,7 +758,7 @@ function OrderEditor({ original }) {
               <legend>Business *</legend>
               <div className="order-business-options">
                 {businesses
-                  .filter((business) => hasBusinessAccess(user, business))
+                  .filter((business) => hasBusinessAccess(user, business) && (original || context === "ALL" || context === business))
                   .map((business) => (
                     <label key={business}>
                       <input

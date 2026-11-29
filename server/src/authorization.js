@@ -79,6 +79,17 @@ export function saleScope(user, own = false) {
     ...(own ? { "createdBy.userId": user._id } : {}),
   };
 }
+export function businessContext(user, value) {
+  if (value == null || value === "" || value === "ALL") return null;
+  assert(BUSINESSES.includes(value), "Unknown business");
+  requireBusinesses(user, [value]);
+  return value;
+}
+
+export function orderContext(user, value) {
+  const business = businessContext(user, value);
+  return business ? { "items.business": business } : {};
+}
 export function analyticsScope(user, scope = "ALL") {
   assert(
     [

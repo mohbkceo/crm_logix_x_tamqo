@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import {
   Link,
   useNavigate,
@@ -33,6 +33,7 @@ import {
   human,
   date,
   dateInput,
+  useDebounced,
 } from "../api";
 import {
   PageHeader,
@@ -47,9 +48,10 @@ import {
   Modal,
   ShippingError,
 } from "../components";
-import { P, Can, useUser, can } from "../access";
+import { P, Can, useUser, can, hasBusinessAccess } from "../access";
 import { MediaGallery } from "../MediaGallery";
-export { OrderForm } from "./OrderForm";
+import { useBusiness } from "../app/providers/BusinessContext";
+const TrackingControls = lazy(() => import("./Tracking").then(({ Tracking }) => ({ default: Tracking })));
 
 const statuses = [
   "NEW",
@@ -64,58 +66,113 @@ const statuses = [
   "RETURNED",
   "CANCELLED",
 ];
-export function Orders() {
+const listViews = [["", "All Orders"], ["NEW", "Awaiting Confirmation"], ["ACTIVE", "Active"], ["COMPLETED", "Completed"], ["CANCELLED", "Cancelled"]];
+const subscriptionViews = [["ALL", "All Subscriptions"], ["PENDING", "Pending Activation"], ["ACTIVATED", "Activated"], ["RENEWALS", "Recorded Renewals"]];
+export function Orders({ subscriptions = false, work = false }) {
   const employees = useApi("/employees");
+  const user = useUser();
+  const { business } = useBusiness();
+  const location = useLocation();
   const { data: config } = useConfig(),
     [searchParams] = useSearchParams(),
-    [filters, setFilters] = useState({
-      search: "",
-      status: searchParams.get("status") || "",
+    [filters, setFilters] = useState(() => location.state?.listContext === business && location.state?.listFilters ? location.state.listFilters : ({
+      search: searchParams.get("search")?.slice(0, 200) || "",
+      status: statuses.includes(searchParams.get("status")) ? searchParams.get("status") : "",
+      subscription: subscriptionViews.some(([key]) => key === searchParams.get("subscription")) ? searchParams.get("subscription") : "ALL",
       page: 1,
-    }),
-    [advanced, setAdvanced] = useState(false);
-  const result = useApi("/orders?" + params(filters));
+    })),
+    [advanced, setAdvanced] = useState(false),
+    [selected, setSelected] = useState([]),
+    [confirming, setConfirming] = useState(false),
+    [batchBusy, setBatchBusy] = useState(false),
+    [batchResult, setBatchResult] = useState(null);
+  const confirmingBatch = useRef(false);
+  const search = useDebounced(filters.search);
+  const result = useApi("/orders?" + params({
+    ...filters, search, context: business, work: work || "",
+    subscription: subscriptions ? filters.subscription : "",
+  }));
   const change = (key, value) =>
     setFilters((f) => ({ ...f, [key]: value, page: 1 }));
+  const canConfirm = !subscriptions && can(user, P.orders.confirm);
+  const rows = result.data?.items || [];
+  const eligible = canConfirm ? rows.filter((order) => order.status === "NEW") : [];
+  const selection = eligible.filter((order) => selected.includes(order._id));
+  function selectOrder(id, checked) {
+    setSelected((current) => checked ? [...new Set([...current, id])] : current.filter((entry) => entry !== id));
+  }
+  async function confirmBatch() {
+    if (!selection.length || confirmingBatch.current) return;
+    confirmingBatch.current = true;
+    setBatchBusy(true);
+    setBatchResult(null);
+    const failed = [];
+    let confirmed = 0;
+    try {
+      for (const order of selection) {
+        try {
+          await api(`/orders/${order._id}/confirm`, { method: "POST" });
+          confirmed++;
+        } catch (error) {
+          failed.push(`${order.orderNumber}: ${error.message}`);
+        }
+      }
+      setBatchResult({ confirmed, failed });
+      setSelected([]);
+      setConfirming(false);
+      result.reload();
+    } finally {
+      confirmingBatch.current = false;
+      setBatchBusy(false);
+    }
+  }
   return (
     <>
-      <PageHeader
-        eyebrow="WORKSPACE / ORDERS"
-        title="Every order, in one place."
-        description="From first message to final delivery. Keep things moving."
-      >
+      {!work && <PageHeader title={subscriptions ? "Subscriptions" : "Orders"}
+        description={subscriptions ? "Tamqo plan orders and recorded activations." : "Manage orders through confirmation, fulfillment, and delivery."}>
         <Can permission={P.orders.create}>
-          <Link className="primary" to="/orders/new">
+          <Link className="primary" to="/commercial/orders/new">
             <Plus size={16} />
             Create order
           </Link>
         </Can>
-      </PageHeader>
+      </PageHeader>}
+      {!work && <div className="tabs erp-tabs" role="group" aria-label={subscriptions ? "Activation status" : "Order views"}>
+        {(subscriptions ? subscriptionViews : listViews).map(([key, label]) => {
+          const active = subscriptions ? filters.subscription === key : (filters.view || filters.status) === key;
+          return <button key={key} className={active ? "active" : ""} aria-pressed={active} onClick={() => {
+            if (subscriptions) return change("subscription", key);
+            const view = ["ACTIVE", "COMPLETED"].includes(key);
+            setFilters((current) => ({ ...current, view: view ? key : "", status: view ? "" : key, page: 1 }));
+          }}>{label}</button>;
+        })}
+      </div>}
       <div className="panel">
         <div className="list-toolbar">
           <div className="search-input">
             <Search size={17} />
             <input
               aria-label="Search orders"
-              placeholder="Search orders, customers, or phone…"
+              placeholder="Search order, customer, phone or tracking…"
               value={filters.search}
+              maxLength={200}
               onChange={(e) => change("search", e.target.value)}
             />
           </div>
-          <select
+          {business === "ALL" && !subscriptions && <select
             aria-label="Business filter"
             value={filters.business || ""}
             onChange={(e) => change("business", e.target.value)}
           >
             <option value="">All businesses</option>
-            <option value="TAMQO_ONLY">Tamqo only</option>
-            <option value="LOGIX_ONLY">Logix only</option>
-            <option value="PARTNERSHIP">Partnership</option>
-          </select>
+            {hasBusinessAccess(user, "TAMQO") && <option value="TAMQO_ONLY">Tamqo only</option>}
+            {hasBusinessAccess(user, "LOGIX") && <option value="LOGIX_ONLY">Logix only</option>}
+            {hasBusinessAccess(user, "PARTNERSHIP") && <option value="PARTNERSHIP">Partnership</option>}
+          </select>}
           <select
             aria-label="Order status filter"
             value={filters.status}
-            onChange={(e) => change("status", e.target.value)}
+            onChange={(e) => setFilters((current) => ({ ...current, status: e.target.value, view: "", page: 1 }))}
           >
             <option value="">All statuses</option>
             {statuses.map((s) => (
@@ -141,6 +198,14 @@ export function Orders() {
             More filters
           </button>
         </div>
+        {selection.length > 0 && <div className="list-toolbar">
+          <span>{selection.length} selected</span>
+          <button disabled={result.loading || batchBusy} onClick={() => setConfirming(true)}>Confirm selected</button>
+        </div>}
+        {batchResult && <div className="modal-body">
+          {batchResult.confirmed > 0 && <p className="success" role="status">{batchResult.confirmed} confirmed.</p>}
+          <ErrorBox error={batchResult.failed.join("\n")} />
+        </div>}
         {advanced && (
           <div className="filter-grid">
             <Field label="Source">
@@ -175,7 +240,7 @@ export function Orders() {
                 onChange={(e) => change("catalog", e.target.value)}
               >
                 <option value="">All catalog items</option>
-                {[...config.plans, ...config.products].map((s) => (
+                {[...(business === "LOGIX" ? [] : config.plans), ...(business === "TAMQO" || subscriptions ? [] : config.products)].map((s) => (
                   <option key={s._id} value={s._id}>
                     {s.name}
                   </option>
@@ -254,7 +319,7 @@ export function Orders() {
               </>
             )}
             <button
-              onClick={() => setFilters({ search: "", status: "", page: 1 })}
+              onClick={() => setFilters({ search: "", status: "", page: 1, subscription: filters.subscription })}
             >
               Clear filters
             </button>
@@ -267,13 +332,21 @@ export function Orders() {
           result.data && (
             <>
               <DataTable
-                rows={result.data.items}
+                rows={rows}
                 columns={[
+                  ...(eligible.length ? [{
+                    key: "selected",
+                    label: <input type="checkbox" aria-label="Select visible orders awaiting confirmation"
+                      checked={selection.length === eligible.length}
+                      onChange={(event) => setSelected(event.target.checked ? eligible.map((order) => order._id) : [])} />,
+                    render: (order) => order.status === "NEW" ? <input type="checkbox" aria-label={`Select ${order.orderNumber}`}
+                      checked={selected.includes(order._id)} onChange={(event) => selectOrder(order._id, event.target.checked)} /> : "—",
+                  }] : []),
                   {
                     key: "orderNumber",
                     label: "Order",
                     render: (o) => (
-                      <Link className="order-id" to={`/orders/${o._id}`}>
+                      <Link className="order-id" to={`/commercial/orders/${o._id}${subscriptions ? "?tab=subscription" : ""}`} state={{ returnTo: location.pathname + location.search, listFilters: filters, listContext: business }}>
                         {o.orderNumber}
                       </Link>
                     ),
@@ -298,7 +371,7 @@ export function Orders() {
                     label: "Products / plans",
                     render: (o) => (
                       <div className="cell-stack">
-                        {o.items.map((i, n) => (
+                        {o.items.filter((item) => !subscriptions || item.business === "TAMQO").map((i, n) => (
                           <span key={n}>
                             {i.quantity} × {i.name}
                           </span>
@@ -306,6 +379,7 @@ export function Orders() {
                       </div>
                     ),
                   },
+                  ...(subscriptions ? [{ key: "activation", label: "Activation", render: (o) => o.tamqoActivatedAt ? date(o.tamqoActivatedAt) : "No activation recorded" }] : []),
                   {
                     key: "totalOrderValue",
                     label: "Total",
@@ -363,6 +437,15 @@ export function Orders() {
           )
         )}
       </div>
+      {confirming && <Modal title="Confirm selected orders" onClose={() => { if (!batchBusy) setConfirming(false); }}>
+        <div className="modal-body">
+          <p>Run the confirmation workflow for {selection.length} selected {selection.length === 1 ? "order" : "orders"}.</p>
+          <div className="modal-actions">
+            <button disabled={batchBusy} onClick={() => setConfirming(false)}>Cancel</button>
+            <button className="primary" disabled={batchBusy || !selection.length} onClick={confirmBatch}>{batchBusy ? "Confirming…" : "Confirm orders"}</button>
+          </div>
+        </div>
+      </Modal>}
     </>
   );
 }
@@ -381,10 +464,12 @@ function shipmentState(s) {
 export function OrderDetails() {
   const user = useUser();
   const location = useLocation();
+  const [search, setSearch] = useSearchParams();
   const { id } = useParams(),
     navigate = useNavigate(),
     order = useApi("/orders/" + id),
-    timeline = useApi(`/orders/${id}/timeline`),
+    [timelinePage, setTimelinePage] = useState(1),
+    timeline = useApi(search.get("tab") === "activity" ? `/orders/${id}/timeline?page=${timelinePage}` : null),
     [error, setError] = useState(""),
     [errorInfo, setErrorInfo] = useState(null),
     [busy, setBusy] = useState(false),
@@ -434,7 +519,7 @@ export function OrderDetails() {
           providerDeletionConfirmed: providerDeleted,
         },
       });
-      navigate("/orders");
+      navigate(location.state?.returnTo || "/commercial/orders");
     } catch (e) {
       setError(e.message);
       order.reload();
@@ -483,11 +568,26 @@ export function OrderDetails() {
       (agency?.integrationType === "MANUAL" ||
         !agency?.capabilities?.deleteShipment),
     );
+  const physical = o.items.some((item) => item.business === "LOGIX" && item.type === "PRODUCT");
+  const subscription = o.items.some((item) => item.business === "TAMQO" && item.type === "PLAN");
+  const issues = o.trackingAvailable && can(user, P["tracking.issue"].view);
+  const mayReport = o.trackingAvailable && !o.deletedAt && can(user, P["tracking.issue"].create);
+  const tabs = [
+    ["overview", "Overview"],
+    ...(physical ? [["design", "Design"], ...(o.trackingAvailable ? [["production", "Production"]] : []), ["delivery", "Delivery"]] : []),
+    ...(subscription ? [["subscription", "Subscription"]] : []),
+    ["finance", "Finance"],
+    ...(issues ? [["issues", "Issues"]] : []),
+    ["activity", "Activity"],
+  ];
+  const tab = tabs.some(([key]) => key === search.get("tab")) ? search.get("tab") : "overview";
+  const returnTo = location.state?.returnTo || "/commercial/orders";
+  const backLabel = returnTo.startsWith("/commercial/subscriptions") ? "Subscriptions" : returnTo.startsWith("/commercial/customers") ? "Customer profile" : returnTo.startsWith("/operations") || returnTo.startsWith("/tracking") ? "Operations queue" : returnTo.startsWith("/workspace") ? "My Work" : "All orders";
   return (
     <>
-      <Link className="back-link" to="/orders">
+      <Link className="back-link" to={returnTo} state={location.state}>
         <ArrowLeft size={15} />
-        All orders
+        {backLabel}
       </Link>
       <PageHeader
         eyebrow={`CREATED ${date(o.createdAt).toUpperCase()}`}
@@ -495,8 +595,18 @@ export function OrderDetails() {
         description={`${o.customer.name} · ${human(o.businessType)}`}
       >
         <Badge>{o.deletedAt ? "Deleted" : o.status}</Badge>
-        {canEdit && <Link to={`/orders/${id}/edit`}>Edit order</Link>}
+        {o.trackingAvailable && !o.tracking?.courierOwned && o.tracking?.stage && <Badge>{o.tracking.stage}</Badge>}
+        {o.trackingAvailable && o.tracking?.important && <Badge>Important</Badge>}
+        {canEdit && <Link to={`/commercial/orders/${id}/edit`} state={{ ...location.state, detailTab: tab }}>Edit order</Link>}
       </PageHeader>
+      <div className="tabs erp-tabs" role="group" aria-label="Order workspace">
+        {tabs.map(([key, label]) => <button key={key} aria-pressed={tab === key} className={tab === key ? "active" : ""} onClick={() => {
+          const next = new URLSearchParams(search);
+          if (key === "overview") next.delete("tab");
+          else next.set("tab", key);
+          setSearch(next, { state: location.state });
+        }}>{label}</button>)}
+      </div>
       {errorInfo?.action ? (
         <ShippingError info={errorInfo} />
       ) : (
@@ -510,7 +620,7 @@ export function OrderDetails() {
         />
       )}
       <ErrorBox error={location.state?.imageWarning} />
-      {(o.images?.length > 0 || canEdit) && (
+      {["overview", "design", "production"].includes(tab) && (o.images?.length > 0 || canEdit) && (
         <Panel title="Order images">
           <div className="detail-body">
             <MediaGallery
@@ -532,6 +642,7 @@ export function OrderDetails() {
         </div>
       )}
       <div className="order-actions">
+        {mayReport && <Link to={`/operations/order/${id}?panel=report`}>Report an issue</Link>}
         {canRefund && (
           <button
             disabled={busy || refundable <= 0}
@@ -648,9 +759,32 @@ export function OrderDetails() {
           </>
         )}
       </div>
-      <div className="order-form-layout">
+      {["design", "production"].includes(tab) && <Panel title={tab === "design" ? "Design requirements" : "Production responsibilities"}>
+        <div className="detail-body">
+          {o.note && <p>{o.note}</p>}
+          <DataTable rows={o.items.filter((item) => item.business === "LOGIX")} columns={[
+            { key: "name", label: "Product" }, { key: "quantity", label: "Quantity" },
+            { key: "specifications", label: "Specifications", render: (item) => item.specifications || "—" },
+          ]} />
+        </div>
+      </Panel>}
+      {["design", "production"].includes(tab) && o.trackingAvailable && <Suspense fallback={<Loading />}>
+        <TrackingControls orderId={id} embedded={tab} onChange={order.reload} />
+      </Suspense>}
+      {tab === "subscription" && <Panel title="Tamqo plans">
+        <div className="detail-body">
+          <p>{o.tamqoActivatedAt ? `Activated on ${date(o.tamqoActivatedAt)}` : "No activation recorded."}</p>
+          <DataTable rows={o.items.filter((item) => item.business === "TAMQO")} columns={[
+            { key: "name", label: "Plan" }, { key: "quantity", label: "Quantity" },
+            { key: "durationDays", label: "Recorded duration", render: (item) => item.durationDays ? `${item.durationDays} days` : "—" },
+            { key: "isRenewal", label: "Renewal", render: (item) => item.isRenewal ? "Recorded renewal" : "—" },
+          ]} />
+        </div>
+      </Panel>}
+      {tab === "issues" && <Suspense fallback={<Loading />}><TrackingControls orderId={id} embedded="issues" onChange={order.reload} /></Suspense>}
+      <div className={tab === "overview" ? "order-form-layout" : undefined}>
         <div>
-          <Panel title="Items & revenue" action={<Package size={18} />}>
+          {tab === "overview" && <><Panel title="Items & revenue" action={<Package size={18} />}>
             <DataTable
               rows={o.items}
               columns={[
@@ -734,8 +868,8 @@ export function OrderDetails() {
                 {o.note && <p className="note">{o.note}</p>}
               </div>
             </Panel>
-          </div>
-          <Panel
+          </div></>}
+          {tab === "delivery" && <Panel
             title="Courier tracking"
             subtitle={`${o.delivery.agencyName || "Legacy / Unknown"}${s?.provider ? ` / ${s.provider}` : ""}`}
             action={<Truck size={17} />}
@@ -826,15 +960,15 @@ export function OrderDetails() {
                 </>
               )}
             </div>
-          </Panel>
-          <Panel
+          </Panel>}
+          {tab === "activity" && <Panel
             title="Order timeline"
-            subtitle="A complete history of this order’s progress."
             action={<History size={18} />}
           >
             <ErrorBox error={timeline.error} />
+            {timeline.loading && !timeline.data && <Loading />}
             <div className="timeline">
-              {timeline.data?.map((event) => (
+              {timeline.data?.items.map((event) => (
                 <div key={event._id}>
                   <i />
                   <div>
@@ -855,9 +989,13 @@ export function OrderDetails() {
                 </div>
               ))}
             </div>
-          </Panel>
+            {timeline.data && <Pagination {...timeline.data} onChange={setTimelinePage} />}
+            {o.trackingAvailable && can(user, P.audit.view) && <div className="detail-body">
+              <Link className="text-link" to={`/operations/order/${id}?panel=history`}>Tracking history</Link>
+            </div>}
+          </Panel>}
         </div>
-        <aside>
+        {["overview", "finance"].includes(tab) && <aside>
           <Panel title="Payment summary" action={<CreditCard size={18} />}>
             <div className="summary-lines">
               <div>
@@ -932,7 +1070,7 @@ export function OrderDetails() {
                 </div>
               )}
           </Panel>
-        </aside>
+        </aside>}
       </div>
       {dialog === "refund" && (
         <Modal title="Refund received payment" onClose={() => setDialog("")}>

@@ -333,12 +333,13 @@ export function Modal({ title, children, onClose, wide = false }) {
     </dialog>
   );
 }
-export function PageHeader({ eyebrow, title, description, children }) {
+export function PageHeader({ eyebrow, title, description, children, heading = "h1" }) {
+  const Heading = heading;
   return (
     <div className="page-heading">
       <div>
         <div className="eyebrow">{eyebrow}</div>
-        <h1>{title}</h1>
+        <Heading>{title}</Heading>
         {description && <p>{description}</p>}
       </div>
       <div className="page-actions">{children}</div>

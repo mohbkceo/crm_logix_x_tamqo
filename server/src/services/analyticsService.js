@@ -115,6 +115,7 @@ export function summarize(orders, scope) {
     refundedOrders: orders.filter((o) => (o.refunds || []).some((refund) =>
       !["LOGIX", "TAMQO"].includes(scope) || (refund.allocations?.[scope] || 0) > 0)).length,
     netAfterRefund: netSales,
+    realizedOrderRevenue: netSales,
     netSales,
     revenue: netSales,
     averageOrderValue: n
@@ -182,6 +183,8 @@ export function summarize(orders, scope) {
       orders,
       (o) => o.payment.amountPaidOnline + o.payment.amountCollected - (o.refundedAmount || 0),
     ),
+    onlinePayments: sum(orders, (o) => o.payment.amountPaidOnline || 0),
+    courierCollections: sum(orders, (o) => o.payment.amountCollected || 0),
     amountOutstanding: sum(
       orders.filter((o) => !["CANCELLED", "RETURNED"].includes(o.status)),
       (o) => Math.max(0, o.payment.amountToCollect - o.payment.amountCollected),
@@ -691,17 +694,11 @@ export async function analytics(query, scope = "ALL", user) {
     );
     result.metrics.currentBalance = result.balance.currentBalance;
   }
-  if (
-    ["TAMQO", "LOGIX"].includes(scope) &&
-    (!user ||
-      (can(user, P.finance.viewBalance) &&
-        (can(user, P.analytics.viewBusiness) ||
-          can(user, P.analytics.viewGlobal))))
-  ) {
+  if (canViewBalance(user, scope)) {
     const exp = await Expense.aggregate([
       {
         $match: {
-          business: scope,
+          ...(["TAMQO", "LOGIX"].includes(scope) ? { business: scope } : {}),
           sourceOrderDeletedAt: { $exists: false },
           expenseDate: { $gte: range.start, $lt: range.end },
         },

@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, useApi, date, params, useConfig, money, human } from "../api";
 import { P, can, useUser, Can } from "../access";
 import { PERMISSIONS, BUSINESSES } from "../../../shared/permissions.js";
+import { useBusiness } from "../app/providers/BusinessContext";
 import {
   PageHeader,
   Panel,
@@ -29,16 +31,19 @@ function Checks({ values, options, onChange, disabled = false }) {
               )
             }
           />
-          {v}
+          {human(v.split(".").at(-1).replace(/([a-z])([A-Z])/g, "$1 $2"))}
         </label>
       ))}
     </div>
   );
 }
-export function UserManagement() {
+export function UserManagement({ accessMode = false }) {
+  const [query, setQuery] = useSearchParams();
+  const { business } = useBusiness();
   const policy = useApi('/auth/profile-policy');
-  const result = useApi("/users"),
+  const result = useApi("/users?" + params({ id: query.get("id"), context: business })),
     user = useUser(),
+    [profile, setProfile] = useState(null),
     [editing, setEditing] = useState(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -83,10 +88,10 @@ export function UserManagement() {
   return (
     <>
       <PageHeader
-        title="Users"
-        description="Assign business access and permissions to each person."
+        title={accessMode ? "Roles & Permissions" : "Employees"}
+        description={accessMode ? "Manage security roles, operational responsibilities, and business access." : "Employee accounts, responsibilities, and activity."}
       >
-        <Can permission={P.users.create}>
+        {!accessMode && <Can permission={P.users.create}>
           <button
             className="primary"
             onClick={() =>
@@ -103,17 +108,20 @@ export function UserManagement() {
               })
             }
           >
-            Add user
+            Add employee
           </button>
-        </Can>
+        </Can>}
+        {query.has("id") && <button onClick={() => setQuery((current) => {
+          const next = new URLSearchParams(current); next.delete("id"); return next;
+        })}>Show all employees</button>}
       </PageHeader>
       <ErrorBox error={error || result.error} />
       <DataTable
         rows={result.data || []}
         columns={[
-          { key: "name", label: "Name" },
+          { key: "name", label: "Name", render: (row) => <button className="text-link" onClick={() => setProfile(row)}>{row.name}</button> },
           { key: "email", label: "Email" },
-          { key: "role", label: "Role" },
+          { key: "role", label: "Security role", render: (row) => human(row.role) },
           { key: 'operationalRoles', label: 'Operational roles', render: r => r.operationalRoles?.map(human).join(', ') || (r.requestedOperationalRole ? `Requested: ${human(r.requestedOperationalRole)}` : 'Unassigned') },
           {
             key: "businessAccess",
@@ -122,6 +130,7 @@ export function UserManagement() {
               r.role === "SUPER_ADMIN" ? "All" : r.businessAccess.join(", "),
           },
           { key: "status", label: "Status" },
+          ...(accessMode ? [{ key: "permissions", label: "Effective permissions", render: (row) => row.role === "SUPER_ADMIN" ? "All permissions" : `${row.permissions.length} assigned` }] : []),
           {
             key: "lastLoginAt",
             label: "Last login",
@@ -166,6 +175,25 @@ export function UserManagement() {
           },
         ]}
       />
+      {profile && <Modal title={profile.name} onClose={() => setProfile(null)}>
+        <div className="modal-body">
+          <p>{profile.email} · {human(profile.status)}</p>
+          <dl>
+            <dt>Security role</dt><dd>{human(profile.role)}</dd>
+            <dt>Operational roles</dt><dd>{profile.operationalRoles?.map(human).join(", ") || "Unassigned"}</dd>
+            <dt>Businesses</dt><dd>{profile.role === "SUPER_ADMIN" ? "Logix, Tamqo" : profile.businessAccess.map(human).join(", ") || "None"}</dd>
+            <dt>Ownership scope</dt><dd>{profile.role === "SUPER_ADMIN" ? "All records" : [
+              ["Orders", P.orders.viewOwn, P.orders.viewAll], ["Direct sales", P.sales.viewOwn, P.sales.viewAll],
+            ].map(([label, own, all]) => `${label} · ${can(profile, all) ? "All authorized" : can(profile, own) ? "Own records" : "No access"}`).join(" / ")}</dd>
+          </dl>
+          {profile.role === "SUPER_ADMIN" ? <p>All permissions</p> : <details><summary>Effective permissions ({profile.permissions.length})</summary>
+            <ul>{profile.permissions.map((permission) => <li key={permission}>{permission}</li>)}</ul>
+          </details>}
+          <Can permission={[P.analytics.viewOwn, P.analytics.viewBusiness, P.analytics.viewGlobal]}>
+            <Link className="text-link" to={`/intelligence/employees?employee=${profile._id}`}>Employee performance</Link>
+          </Can>
+        </div>
+      </Modal>}
       {sessions && (
         <Modal
           title={"Sessions — " + sessions.name}
@@ -332,7 +360,7 @@ export function SessionList({ userId }) {
     </div>
   );
 }
-export function RegistrationSettings() {
+export function RegistrationSettings({ heading }) {
   const result = useApi("/settings/registration"),
     [error, setError] = useState(""),
     [message, setMessage] = useState("");
@@ -358,7 +386,7 @@ export function RegistrationSettings() {
   }
   return (
     <>
-      <PageHeader title="Registration security" />
+      <PageHeader title="Registration security" heading={heading} />
       <Panel title="Registration Auth Key">
         <form className="modal-body" onSubmit={save}>
           <ErrorBox error={error || result.error} />
@@ -396,12 +424,12 @@ export function RegistrationSettings() {
     </>
   );
 }
-export function AuditView() {
+export function AuditView({ heading }) {
   const [page, setPage] = useState(1),
     result = useApi("/audit?" + params({ page }));
   return (
     <>
-      <PageHeader title="Audit log" />
+      <PageHeader title="Audit log" heading={heading} />
       <ErrorBox error={result.error} />
       <DataTable
         rows={result.data?.items || []}
@@ -418,8 +446,9 @@ export function AuditView() {
     </>
   );
 }
-export function TeamAnalytics() {
-  const [filters, setFilters] = useState({ period: "30d", scope: "ALL" }),
+export function TeamAnalytics({ scope = "ALL" }) {
+  const [query] = useSearchParams();
+  const [filters, setFilters] = useState({ period: "30d", scope, employee: query.get("employee") || "" }),
     result = useApi("/analytics/employees?" + params(filters)),
     employees = useApi("/employees"),
     { data: config } = useConfig(),
@@ -454,14 +483,6 @@ export function TeamAnalytics() {
       />
       <div className="report-toolbar">
         <PeriodFilter value={filters} onChange={setFilters} />
-        <select
-          value={filters.scope}
-          onChange={(e) => setFilters({ ...filters, scope: e.target.value })}
-        >
-          {["ALL", "LOGIX", "TAMQO", "PARTNERSHIP"].map((v) => (
-            <option key={v}>{v}</option>
-          ))}
-        </select>
         <select
           aria-label="Employee"
           value={filters.employee || ""}

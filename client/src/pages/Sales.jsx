@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { BadgeDollarSign, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import { BUSINESSES } from "../../../shared/permissions.js";
 import { P, Can, can, hasBusinessAccess, useUser } from "../access";
-import { api, date, dateInput, money, params, useApi, useConfig } from "../api";
+import { api, date, dateInput, money, params, useApi, useConfig, useDebounced } from "../api";
+import { useBusiness } from "../app/providers/BusinessContext";
 import {
   DataTable,
   ErrorBox,
@@ -15,13 +17,15 @@ import {
 } from "../components";
 
 export function Sales() {
+  const { business: context } = useBusiness();
+  const [searchParams] = useSearchParams();
   const user = useUser(),
     { data: configuration } = useConfig(),
     businesses = BUSINESSES.filter((business) =>
       hasBusinessAccess(user, business),
     ),
     [filters, setFilters] = useState({
-      business: businesses[0] || "LOGIX",
+      business: context,
       period: "30d",
       start: dateInput(),
       end: dateInput(),
@@ -31,12 +35,13 @@ export function Sales() {
       direction: "desc",
       page: 1,
     }),
-    [editing, setEditing] = useState(null),
+    [editing, setEditing] = useState(() => searchParams.get("create") === "1" && businesses.length && can(user, P.sales.create) ? newSale(context) : null),
     [deleting, setDeleting] = useState(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     employees = useApi("/employees"),
-    result = useApi("/sales?" + params(filters));
+    search = useDebounced(filters.search),
+    result = useApi(businesses.length ? "/sales?" + params({ ...filters, search }) : null);
   const setFilter = (key, value) =>
       setFilters({ ...filters, [key]: value, page: 1 }),
     catalogFor = (business, selectedId = "") =>
@@ -61,19 +66,23 @@ export function Sales() {
     );
 
   function startCreate() {
-    const business = filters.business,
-      catalog = catalogFor(business);
     setError("");
-    setEditing({
+    setEditing(newSale(filters.business));
+  }
+
+  function newSale(selection) {
+    const business = selection === "ALL" ? businesses[0] : selection;
+    const catalog = business === "LOGIX" ? configuration?.products : configuration?.plans;
+    return {
       fullName: "",
       phoneNumber: "",
       address: "",
       amount: 0,
       quantity: 1,
       business,
-      catalogItemId: catalog.find((item) => item.active)?._id || "",
+      catalogItemId: catalog?.find((item) => item.active)?._id || "",
       saleDate: dateInput(),
-    });
+    };
   }
 
   async function submit(event) {
@@ -123,8 +132,7 @@ export function Sales() {
   return (
     <>
       <PageHeader
-        eyebrow="DIRECT SALES"
-        title="Sales outside the order workflow."
+        title="Direct Sales"
         description="Record in-person and direct business sales without creating orders or shipments."
       >
         <Can permission={P.sales.create}>
@@ -134,11 +142,6 @@ export function Sales() {
           </button>
         </Can>
       </PageHeader>
-      <div className="note">
-        <BadgeDollarSign size={16} />
-        Direct sales contribute to revenue and product performance, but never to
-        order or delivery metrics.
-      </div>
       <div className="report-toolbar">
         <PeriodFilter
           value={filters}
@@ -153,18 +156,20 @@ export function Sales() {
               aria-label="Search sales"
               placeholder="Search name, phone, address or item…"
               value={filters.search}
+              maxLength={200}
               onChange={(event) => setFilter("search", event.target.value)}
             />
           </div>
-          <select
+          {context === "ALL" && <select
             aria-label="Business filter"
             value={filters.business}
             onChange={(event) => setFilter("business", event.target.value)}
           >
+            <option value="ALL">All authorized businesses</option>
             {businesses.map((business) => (
               <option key={business}>{business}</option>
             ))}
-          </select>
+          </select>}
           <select
             aria-label="Added By"
             value={filters.addedBy}
@@ -318,7 +323,7 @@ export function Sales() {
                     })
                   }
                 >
-                  {businesses.map((business) => (
+                  {businesses.filter((business) => editing._id || context === "ALL" || context === business).map((business) => (
                     <option key={business}>{business}</option>
                   ))}
                 </select>

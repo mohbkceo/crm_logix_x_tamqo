@@ -42,12 +42,15 @@ import {
 import { migrate, cutoverAbexAgency } from "../src/migrate.js";
 import { P } from "../../shared/permissions.js";
 import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import { encryptCredentials } from "../src/services/delivery/credentials.js";
 import { providerFor } from "../src/services/delivery/deliveryProviderFactory.js";
 import { deliveryService } from "../src/services/delivery/deliveryService.js";
 import { DeliveryClient } from "../src/services/delivery/deliveryClient.js";
 import { clearAbexCatalogCache } from "../src/services/delivery/abexClient.js";
 import { AbexApiTraffic } from "../src/models/abexApiTraffic.js";
+import { IssueType } from "../src/models/tracking.js";
+import { createIssue, moveStage } from "../src/services/trackingService.js";
 let replica, plan, product, plaque15, stand, source, wilaya, apiAgent;
 const request = () => apiAgent;
 before(
@@ -165,6 +168,97 @@ const expectOk = (r) => {
   assert.ok(r.status < 300, JSON.stringify(r.body));
   return r.body;
 };
+
+test("ERP context intersects order ownership, tracking roles, customer identity and search permissions", async () => {
+  const employee = await User.create({
+    name: "Scoped ERP Employee",
+    email: "erp-context@example.test",
+    passwordHash: await bcrypt.hash("test-only-password", 4),
+    role: "EMPLOYEE",
+    businessAccess: ["LOGIX"],
+    operationalRoles: ["DESIGNER", "PRODUCTION"],
+    permissions: [
+      P.orders.viewOwn, P.tracking.view, P.tracking.moveToProduction,
+      P["tracking.issue"].view, P["tracking.issue"].create,
+      P.customers.view, P.sales.viewOwn, P.logixProducts.view,
+    ],
+  });
+  const own = await createOrder(input("LOGIX_ONLY", {
+    customer: { name: "ERP Alpha", phoneA: "0550123450" },
+  }), { userId: employee._id, name: employee.name });
+  const partner = await createOrder(input("PARTNERSHIP", {
+    customer: { name: "ERP Partner", phoneA: "0550123451" },
+  }), { userId: employee._id, name: employee.name });
+  await createOrder(input("TAMQO_ONLY", {
+    customer: { name: "ERP Digital", phoneA: "0550123452" },
+  }), { userId: employee._id, name: employee.name });
+  const other = await createOrder(input("LOGIX_ONLY", {
+    customer: { name: "ERP Other", phoneA: "0550123453" },
+  }));
+  await Shipment.create({ orderId: own._id, tracking: "ERP-OWN-TRACK" });
+  await Sale.create([
+    { fullName: "ERP Alpha", phoneNumber: "+213 (550) 123 450", amount: 250, business: "LOGIX", catalogItemId: product._id, itemName: product.name, createdBy: { userId: employee._id, name: employee.name } },
+    { fullName: "ERP Alpha", phoneNumber: "0550123450", amount: 900, business: "LOGIX", catalogItemId: product._id, itemName: product.name },
+  ]);
+  const scoped = supertest.agent(app);
+  expectOk(await scoped.post("/api/auth/login").send({ email: employee.email, password: "test-only-password" }));
+
+  for (const context of ["ALL", "LOGIX"]) {
+    const orders = expectOk(await scoped.get("/api/orders").query({ context, search: "ERP-OWN" }));
+    assert.deepEqual(orders.items.map((o) => o._id), [String(own._id)]);
+    const search = expectOk(await scoped.get("/api/workspace/search").query({ context, q: "ERP" }));
+    assert.deepEqual(search.orders.map((o) => o._id), [String(own._id)]);
+    assert.ok(search.customers.every((c) => !["ERP Partner", "ERP Digital"].includes(c.name)));
+    assert.equal(search.employees, undefined);
+    assert.equal(search.plans, undefined);
+  }
+  assert.equal((await scoped.get("/api/workspace/search?context=TAMQO&q=ERP")).status, 403);
+  assert.equal((await scoped.get("/api/orders/" + partner._id)).status, 403);
+  assert.equal((await scoped.get("/api/orders/" + other._id)).status, 403);
+  const sales = expectOk(await scoped.get(`/api/customers/${own.customerId}/direct-sales?context=LOGIX`));
+  assert.deepEqual(sales.items.map((sale) => sale.amount), [250]);
+
+  const type = await IssueType.findOne({ enabled: true, label: "Other" });
+  const moved = await moveStage(employee, String(own._id), { expectedRevision: own.revision, targetStage: "AT_PRODUCTION" });
+  await createIssue(employee, String(own._id), {
+    typeId: String(type._id), severity: "INFO", requestId: randomUUID(), expectedRevision: moved.revision,
+  });
+  const production = expectOk(await scoped.get("/api/tracking?view=custom&department=production&context=LOGIX&limit=1"));
+  assert.deepEqual(production.items.map((o) => o._id), [String(own._id)]);
+  const counts = expectOk(await scoped.get("/api/workspace/overview?context=LOGIX"));
+  assert.equal(counts.production, production.total);
+  assert.equal(counts.activation, undefined);
+  const design = expectOk(await scoped.get("/api/tracking?view=custom&department=design&context=LOGIX"));
+  assert.ok(design.items.every((order) => order._id !== String(own._id)));
+  const issues = expectOk(await scoped.get("/api/workspace/issues?context=LOGIX"));
+  assert.deepEqual(issues.items.map((issue) => issue.order._id), [String(own._id)]);
+  const activity = expectOk(await scoped.get("/api/workspace/activity?context=LOGIX&limit=1"));
+  assert.equal(activity.items.length, 1);
+  assert.ok(activity.total >= 3);
+  assert.equal(activity.items[0].order._id, String(own._id));
+});
+
+test("ERP expenses consolidate authorized businesses while payment and partnership figures retain their meaning", async () => {
+  const order = await createOrder(input("PARTNERSHIP", { payment: { method: "MIXED", amountPaidOnline: 1000 } }));
+  await transition(order._id, "DELIVERED", "courier");
+  for (const [business, amount] of [["LOGIX", 700], ["TAMQO", 500]]) {
+    expectOk(await apiAgent.post("/api/expenses").send({ business, title: business + " ERP expense", amount }));
+  }
+  const expenses = expectOk(await apiAgent.get("/api/expenses?business=ALL&period=30d"));
+  assert.equal(expenses.total, 2);
+  assert.equal(expenses.summary.totalExpenses, 1200);
+  const logix = expectOk(await apiAgent.get("/api/analytics/logix?period=30d"));
+  const tamqo = expectOk(await apiAgent.get("/api/analytics/tamqo?period=30d"));
+  const all = expectOk(await apiAgent.get("/api/analytics/all?period=30d"));
+  assert.equal(all.metrics.realizedOrderRevenue, logix.metrics.realizedOrderRevenue + tamqo.metrics.realizedOrderRevenue);
+  assert.equal(all.metrics.onlinePayments, 1000);
+  assert.equal(all.metrics.courierCollections, 0);
+  assert.equal(all.metrics.totalExpenses, 1200);
+  const payments = expectOk(await apiAgent.get("/api/workspace/payments?context=ALL&view=OUTSTANDING"));
+  assert.equal(payments.items[0]._id, String(order._id));
+  assert.equal(payments.items[0].outstanding, order.payment.amountToCollect);
+  assert.equal(expectOk(await apiAgent.get("/api/workspace/payments?context=ALL&view=COLLECTED")).total, 0);
+});
 const importHeaders = [
   "Date",
   "Tracking",

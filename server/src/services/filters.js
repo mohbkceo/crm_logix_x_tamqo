@@ -69,5 +69,20 @@ export function orderFilter(q = {}) {
     const { start, end } = reportingRange(q);
     f.createdAt = { $gte: start, $lt: end };
   }
+  if (q.view) {
+    const views = {
+      ACTIVE: STATUSES.filter((status) => !["NEW", "DELIVERED", "RETURNED", "CANCELLED"].includes(status)),
+      COMPLETED: ["DELIVERED", "RETURNED"],
+    };
+    assert(Object.hasOwn(views, q.view), "Invalid order view");
+    f.$and = [...(f.$and || []), { status: { $in: views[q.view] } }];
+  }
+  if (q.subscription) {
+    assert(["ALL", "PENDING", "ACTIVATED", "RENEWALS"].includes(q.subscription), "Invalid subscription view");
+    f.items = { $elemMatch: { business: "TAMQO", type: "PLAN", ...(q.subscription === "RENEWALS" ? { isRenewal: true } : {}) } };
+    if (q.subscription === "ACTIVATED") f.tamqoActivatedAt = { $type: "date" };
+    if (q.subscription === "PENDING")
+      f.$and = [...(f.$and || []), { tamqoActivatedAt: null, status: { $nin: ["NEW", "CANCELLED", "RETURNED", "RETURNING"] } }];
+  }
   return f;
 }

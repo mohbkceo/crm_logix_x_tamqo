@@ -187,7 +187,7 @@ try {
     .getByLabel("Password")
     .fill(process.env.BOOTSTRAP_SUPER_ADMIN_PASSWORD);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByText("Connected workspace").waitFor();
+  await page.getByRole("heading", { name: "Workspace overview" }).waitFor();
   const communeRoute = "**/api/delivery-agencies/*/communes?*";
   await page.route(communeRoute, (route) =>
     route.fulfill({
@@ -247,6 +247,7 @@ try {
       .click();
     assert.equal((await response).status(), 201);
     await page.waitForURL(/\/orders\/[a-f0-9]{24}$/);
+    await page.getByRole("button", { name: "Delivery", exact: true }).click();
     if (outcome === "success") {
       await expect(
         page.getByText("Shipment synchronized", { exact: true }),

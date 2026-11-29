@@ -7,7 +7,7 @@ import mongoose from "mongoose";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { z, ZodError } from "zod";
+import { ZodError } from "zod";
 import { config } from "./config.js";
 import { assert, AppError } from "./errors.js";
 import authRoutes, { requireAuth } from "./auth.js";
@@ -19,8 +19,6 @@ import expenseRoutes from "./routes/expenseRoutes.js";
 import saleRoutes from "./routes/saleRoutes.js";
 import importRoutes from "./routes/importRoutes.js";
 import { analytics } from "./services/analyticsService.js";
-import { Customer, Order } from "./models/index.js";
-import { pagination, escapeRegex, objectId } from "./services/filters.js";
 import { DeliveryAgency } from "./models/delivery.js";
 
 import { securityRoutes } from "./routes/securityRoutes.js";
@@ -29,12 +27,12 @@ import { teamRoutes, employeeOptions } from "./routes/teamRoutes.js";
 import { deliverySyncRoutes } from "./routes/deliverySyncRoutes.js";
 import { abexWebhookRoutes } from "./routes/abexWebhookRoutes.js";
 import { telegramRoutes } from "./routes/telegramRoutes.js";
+import { customerRoutes } from './routes/customerRoutes.js';
+import { workspaceRoutes } from "./routes/workspaceRoutes.js";
 import { createTelegramWebhookRouter, webhookHooks } from "./services/notifications/telegram/telegramWebhook.js";
-import { P, can, requirePermission, orderScope } from "./authorization.js";
+import { P, can, requirePermission } from "./authorization.js";
 import { deliveryService } from "./services/delivery/deliveryService.js";
-import { normalizePhone } from "./domain/order.js";
 import { audit } from "./models/security.js";
-import { transaction } from "./services/orderService.js";
 import { deliveryStatusMapping } from "./services/delivery/deliveryStatusMapper.js";
 import { abexWritesEnabled } from "./services/delivery/abexMapper.js";
 import {
@@ -86,6 +84,8 @@ app.get("/api/health", (_req, res) =>
 );
 app.use("/api/auth", authRoutes);
 app.use("/api", requireAuth);
+app.use('/api/customers', customerRoutes);
+app.use("/api/workspace", workspaceRoutes);
 app.use("/api", securityRoutes);
 app.use("/api/delivery-agencies", agencyRoutes);
 app.use("/api/delivery-sync", deliverySyncRoutes);
@@ -111,133 +111,6 @@ app.get("/api/analytics/:scope", async (req, res) => {
   );
   res.json(await analytics(req.query, scope, req.user));
 });
-const realizedExpression = {
-  $and: [
-    {
-      $not: [
-        { $in: ["$status", ["NEW", "CANCELLED", "RETURNED", "RETURNING"]] },
-      ],
-    },
-    {
-      $or: [
-        { $eq: ["$status", "DELIVERED"] },
-        {
-          $and: [
-            { $eq: ["$businessType", "TAMQO_ONLY"] },
-            {
-              $or: [
-                { $ne: [{ $ifNull: ["$tamqoActivatedAt", null] }, null] },
-                { $gte: ["$payment.amountPaidOnline", "$productRevenue"] },
-              ],
-            },
-          ],
-        },
-      ],
-    },
-  ],
-};
-app.get(
-  "/api/customers",
-  requirePermission(P.customers.view),
-  async (req, res) => {
-    const p = pagination(req.query),
-      f = {
-        _id: { $in: await Order.distinct("customerId", orderScope(req.user)) },
-      };
-    if (req.query.search) {
-      const r = { $regex: escapeRegex(req.query.search), $options: "i" };
-      f.$or = [{ name: r }, { phoneA: r }, { normalizedPhone: r }];
-    }
-    const [customers, total] = await Promise.all([
-      Customer.find(f)
-        .sort({ createdAt: -1, _id: -1 })
-        .skip(p.skip)
-        .limit(p.limit)
-        .lean(),
-      Customer.countDocuments(f),
-    ]);
-    const stats = await Order.aggregate([
-      {
-        $match: {
-          ...orderScope(req.user),
-          customerId: { $in: customers.map((c) => c._id) },
-        },
-      },
-      {
-        $group: {
-          _id: "$customerId",
-          orders: { $sum: 1 },
-          lifetimeRevenue: {
-            $sum: { $cond: [realizedExpression,
-              { $subtract: ["$productRevenue", { $ifNull: ["$refundedAmount", 0] }] }, 0] },
-          },
-          lastOrder: { $max: "$createdAt" },
-          firstOrder: { $min: "$createdAt" },
-        },
-      },
-    ]);
-    res.json({
-      items: customers.map((c) => ({
-        ...c,
-        ...stats.find((s) => String(s._id) === String(c._id)),
-        _id: c._id,
-      })),
-      total,
-      page: p.page,
-      limit: p.limit,
-    });
-  },
-);
-app.get(
-  "/api/customers/:id",
-  requirePermission(P.customers.view),
-  async (req, res) => {
-    const customer = await Customer.findById(objectId(req.params.id));
-    assert(customer, "Customer not found", 404);
-    assert(
-      await Order.exists({ ...orderScope(req.user), customerId: customer._id }),
-      "Customer business access denied",
-      403,
-    );
-    res.json(customer);
-  },
-);
-app.patch(
-  "/api/customers/:id",
-  requirePermission(P.customers.update),
-  async (req, res) => {
-    const customer = await Customer.findById(objectId(req.params.id));
-    assert(customer, "Customer not found", 404);
-    assert(
-      await Order.exists({ ...orderScope(req.user), customerId: customer._id }),
-      "Customer business access denied",
-      403,
-    );
-    const input = z
-      .object({
-        name: z.string().trim().min(2).max(150),
-        phoneA: z.string().min(1).max(30),
-        phoneB: z.string().max(30).optional().default(""),
-      })
-      .parse(req.body);
-    input.normalizedPhone = normalizePhone(input.phoneA);
-    input.normalizedPhoneB = input.phoneB ? normalizePhone(input.phoneB) : "";
-    await transaction(async (session) => {
-      Object.assign(customer, input);
-      await customer.save({ session });
-      await audit(
-        req.actor,
-        "CUSTOMER_UPDATED",
-        "Customer",
-        customer._id,
-        undefined,
-        {},
-        session,
-      );
-    });
-    res.json(customer);
-  },
-);
 app.get(
   "/api/delivery/status",
   requirePermission(P.deliveryAgencies.view),

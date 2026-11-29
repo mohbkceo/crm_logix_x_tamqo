@@ -1,7 +1,8 @@
-import { P, Can, hasBusinessAccess, useUser } from "../access";
+import { P, Can, can, useUser } from "../access";
 import { useState } from "react";
-import { Link, useParams, Navigate } from "react-router-dom";
-import { Plus, Search, ArrowLeft, Receipt, Pencil, Trash2 } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { Plus, Search, Pencil, Trash2 } from "lucide-react";
+import { useBusiness } from "../app/providers/BusinessContext";
 import {
   BarChart,
   Bar,
@@ -20,6 +21,7 @@ import {
   date,
   dateInput,
   human,
+  useDebounced,
 } from "../api";
 import {
   PageHeader,
@@ -37,9 +39,12 @@ import {
 export function Expenses() {
   const employees = useApi("/employees"),
     user = useUser();
-  const { business } = useParams(),
-    { data: config } = useConfig(),
+  const { business: context, options } = useBusiness();
+  const [searchParams] = useSearchParams();
+  const businesses = options.filter((option) => option !== "ALL");
+  const { data: config } = useConfig(),
     [filters, setFilters] = useState({
+      business: context,
       period: "30d",
       start: dateInput(),
       end: dateInput(),
@@ -50,26 +55,32 @@ export function Expenses() {
       sort: "expenseDate",
       direction: "desc",
     }),
-    [editing, setEditing] = useState(null),
+    [editing, setEditing] = useState(() => searchParams.get("create") === "1" && businesses.length && can(user, P.expenses.create) ? newExpense(context) : null),
     [deleting, setDeleting] = useState(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  const valid = ["tamqo", "logix"].includes(business),
-    upper = business.toUpperCase(),
-    result = useApi("/expenses?" + params({ ...filters, business: upper }));
-  if (!valid) return <Navigate to="/" replace />;
-  if (!hasBusinessAccess(user, upper))
+  const search = useDebounced(filters.search);
+  const result = useApi(businesses.length ? "/expenses?" + params({ ...filters, search }) : null);
+  if (!businesses.length)
     return (
       <div className="panel modal-body">
         <h2>Business access has not been assigned</h2>
-        <p>Ask your administrator to add {upper} to your business access.</p>
+        <p>Ask your administrator to assign a business.</p>
       </div>
     );
   const categories = config["expense-categories"].filter(
-      (c) => c.business === upper,
+      (c) => filters.business === "ALL" || c.business === filters.business,
     ),
     setFilter = (key, value) =>
       setFilters({ ...filters, [key]: value, page: 1 });
+  function newExpense(selection) {
+    const business = selection === "ALL" ? businesses[0] : selection;
+    return {
+      title: "", business,
+      categoryId: config["expense-categories"].find((c) => c.business === business && c.active)?._id || "",
+      amount: 0, expenseDate: dateInput(), paymentMethod: "CASH", note: "",
+    };
+  }
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
@@ -81,7 +92,7 @@ export function Expenses() {
           ...editing,
           date: editing.expenseDate,
           categoryId: editing.categoryId || undefined,
-          business: upper,
+          business: editing.business,
           amount: Number(editing.amount),
         },
       });
@@ -108,28 +119,13 @@ export function Expenses() {
   const s = result.data?.summary;
   return (
     <>
-      <Link className="back-link" to={`/${business}`}>
-        <ArrowLeft size={15} />
-        Back to {human(business)}
-      </Link>
-      <PageHeader
-        eyebrow={`${upper} / EXPENSE MANAGER`}
-        title="Know where your money goes."
-        description={`Track ${human(business)} operating expenses separately from sales.`}
-      >
+      <PageHeader title="Expenses" description="Manage operating expenses across the authorized businesses.">
         <Can permission={P.expenses.create}>
           <button
             className="primary"
             onClick={() => {
               setError("");
-              setEditing({
-                title: "",
-                categoryId: categories.find((c) => c.active)?._id || "",
-                amount: 0,
-                expenseDate: dateInput(),
-                paymentMethod: "CASH",
-                note: "",
-              });
+              setEditing(newExpense(filters.business));
             }}
           >
             <Plus size={16} />
@@ -137,11 +133,6 @@ export function Expenses() {
           </button>
         </Can>
       </PageHeader>
-      <div className="note">
-        <Receipt size={16} />
-        Expenses are operating records. They do not change order revenue or
-        calculate product margins.
-      </div>
       <div className="report-toolbar">
         <PeriodFilter
           value={filters}
@@ -231,6 +222,11 @@ export function Expenses() {
               onChange={(e) => setFilter("search", e.target.value)}
             />
           </div>
+          {context === "ALL" && <select aria-label="Business filter" value={filters.business}
+            onChange={(event) => setFilters({ ...filters, business: event.target.value, category: "", page: 1 })}>
+            <option value="ALL">All authorized businesses</option>
+            {businesses.map((business) => <option key={business} value={business}>{human(business)}</option>)}
+          </select>}
           <select
             aria-label="Added By"
             value={filters.addedBy || ""}
@@ -300,6 +296,7 @@ export function Expenses() {
                     render: (e) => <b>{e.title}</b>,
                   },
                   { key: "description", label: "Description" },
+                  { key: "business", label: "Business", render: (e) => human(e.business) },
                   {
                     key: "createdBy",
                     label: "Added By",
@@ -385,6 +382,12 @@ export function Expenses() {
               />
             </Field>
             <div className="form-grid flush">
+              <Field label="Business">
+                <select value={editing.business} disabled={Boolean(editing._id) || context !== "ALL"}
+                  onChange={(event) => setEditing({ ...editing, business: event.target.value, categoryId: "" })}>
+                  {businesses.map((business) => <option key={business} value={business}>{human(business)}</option>)}
+                </select>
+              </Field>
               <Field label="Category">
                 <select
                   value={editing.categoryId || ""}
@@ -393,8 +396,8 @@ export function Expenses() {
                   }
                 >
                   <option value="">Choose category</option>
-                  {categories
-                    .filter((c) => c.active || c._id === editing.categoryId)
+                  {config["expense-categories"]
+                    .filter((c) => c.business === editing.business && (c.active || c._id === editing.categoryId))
                     .map((c) => (
                       <option key={c._id} value={c._id}>
                         {c.name}

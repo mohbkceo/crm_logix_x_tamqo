@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, useApi, useConfig, money } from "../api";
 import { P, can, useUser, Can } from "../access";
 import { PageHeader, DataTable, Field, Modal, ErrorBox } from "../components";
-export function Agencies() {
+export function Agencies({ heading }) {
   const user = useUser(),
     result = useApi("/delivery-agencies"),
     [editing, setEditing] = useState(null),
@@ -60,6 +60,7 @@ export function Agencies() {
   return (
     <>
       <PageHeader
+        heading={heading}
         title="Delivery agencies"
         description="Business assignments, agency rates and protected API credentials."
       >

@@ -11,7 +11,7 @@ npm install
 npm run dev:local
 ```
 
-Open `http://127.0.0.1:5173`. This command starts a **real single-node MongoDB replica set**, seeds configurable catalogs, runs the safe data migration, starts Express on port 4000, and starts Vite. The first invocation may download a MongoDB binary. Local database files persist in `.local/mongodb-rs`; they are excluded from Git. Stop the process with Ctrl+C. A fresh local database uses `admin@local.test` with password `local-development-password`; override both with `BOOTSTRAP_SUPER_ADMIN_EMAIL` and `BOOTSTRAP_SUPER_ADMIN_PASSWORD` before the first run. Environment-provided passwords are never printed.
+Open `http://127.0.0.1:5173`. This command starts a **local single-node MongoDB replica set**, seeds Wilaya shipping rates, applies startup migrations, starts Express on port 4000, and starts Vite. The first invocation may download a MongoDB binary. Local database files persist in `.local/mongodb-rs` and are excluded from Git. Stop the process with Ctrl+C. A fresh local database uses `admin@local.test` with password `local-development-password`. Override both with `BOOTSTRAP_SUPER_ADMIN_EMAIL` and `BOOTSTRAP_SUPER_ADMIN_PASSWORD` before the first run.
 
 If a port is occupied, use different ports. In PowerShell:
 
@@ -34,7 +34,7 @@ npm run migrate
 npm run dev
 ```
 
-The seed script is repeatable and uses insert-only catalog defaults. It does not overwrite configured prices or create fabricated customers, orders or expenses. A fresh database receives four Tamqo plans, three Logix products, Messages as the default source, exactly three sample Wilayas (Alger, Oran, Constantine), and business-specific expense categories. Prices are sample configuration, editable in Settings.
+The seed command upserts the 58 Wilaya records and sets their default home and pickup rates. Use it for fresh databases or an intentional refresh of those defaults. Set product and plan prices in Catalog. Manage sources, expense categories, and Wilaya rates in Settings.
 
 ## Commands
 
@@ -86,6 +86,20 @@ All environment configuration is server-side. There are no `VITE_DELIVERY_*` sec
 Authentication is mandatory. Sessions use opaque random tokens in HTTP-only, SameSite=Strict cookies, with Secure enabled in production; MongoDB stores only token hashes. Disabled users and revoked or expired sessions lose access immediately. Mutating browser requests check the exact configured Origin. Login and API routes are rate limited, Express uses Helmet, and raw database/provider errors are not returned to the browser. Users combine role, explicit permissions, business access and ownership scope; only `SUPER_ADMIN` receives unconditional access.
 
 ## Architecture
+
+### ERP navigation and business context
+
+The workspace opens at `/workspace`. Its overview links to scoped queues, My Work combines departmental and commercial responsibilities, and Activity reads persisted order and tracking events. Commercial, Operations, Finance, Catalog, Intelligence, Organization, and Settings share a permission-aware application shell. The account menu holds profile settings, sessions, and display preferences.
+
+The business selector stores a preference per employee and accepts an explicit `?context=ALL|LOGIX|TAMQO` on workspace links. The API applies that context inside the authenticated business and ownership scopes. Partnership stays an order classification. Users need both business grants to see partnership orders. Existing order URLs, including Telegram links, still resolve through guarded route aliases.
+
+Design, Production, Delivery, Issues, and the order workspace use the existing order and tracking records. The Finance workspace combines scoped reporting with payment and expense lists. Partnership payments and shipping charges describe the whole order, so they are non-additive across the two business reports.
+
+The client shell, route configuration, and business provider live in `client/src/app`. The new workspace, issues, and settings screens live in `client/src/modules`. Existing forms, reporting, media, and tracking controls continue to serve the reorganized routes. The API adds read-only workspace endpoints and scoped customer views in `server/src/routes/workspaceRoutes.js` and `server/src/routes/customerRoutes.js`. Existing lifecycle, revision checks, shipment handling, notifications, and private-media services remain the write paths.
+
+Subscription views show recorded activations, plan durations, and explicit renewal flags. Expiration and courier remittance are omitted where the stored data cannot establish them. Customer purchase history includes direct sales only when their phone matches the normalized customer identity and the record is inside the employee's direct-sales scope. Analytics uses the existing recorded period and historical coverage.
+
+This release uses the existing collections and requires MongoDB 5.0 or later. Build the client with `npm run build` and deploy it with the matching API revision using the existing environment configuration.
 
 ```text
 client/src/

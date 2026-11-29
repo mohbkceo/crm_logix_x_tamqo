@@ -10,6 +10,7 @@ import {
   ownOrAllScope,
   requireBusinesses,
   requireOwnOrAll,
+  saleScope,
 } from "../authorization.js";
 import { audit } from "../models/security.js";
 import { transaction } from "../services/orderService.js";
@@ -76,8 +77,8 @@ async function dataFor(input, user, existing) {
 
 router.get("/", async (req, res) => {
   const business = String(req.query.business || "").toUpperCase();
-  assert(["LOGIX", "TAMQO"].includes(business), "Choose Tamqo or Logix sales.");
-  requireBusinesses(req.user, [business]);
+  assert(["LOGIX", "TAMQO", "ALL"].includes(business), "Choose Tamqo or Logix sales.");
+  if (business !== "ALL") requireBusinesses(req.user, [business]);
   const access = ownOrAllScope(
       req.user,
       P.sales.viewOwn,
@@ -87,7 +88,7 @@ router.get("/", async (req, res) => {
     range = reportingRange(req.query),
     filter = {
       ...access,
-      business,
+      ...(business === "ALL" ? saleScope(req.user) : { business }),
       saleDate: { $gte: range.start, $lt: range.end },
     },
     p = pagination(req.query);

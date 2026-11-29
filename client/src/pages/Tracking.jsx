@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,7 +17,7 @@ import {
   CalendarDays,
   Image as ImageIcon,
 } from "lucide-react";
-import { api, useApi, params, money, date } from "../api";
+import { api, useApi, params, money, date, useDebounced, human } from "../api";
 import { P, can, useUser } from "../access";
 import { MediaGallery } from "../MediaGallery";
 import {
@@ -27,6 +27,7 @@ import {
   Field,
   Modal,
   Pagination,
+  PageHeader,
 } from "../components";
 import {
   STAGE_LABELS,
@@ -446,10 +447,29 @@ function TrackingImageViewer({ order, onClose }) {
   );
 }
 
-export function Tracking() {
+const departments = {
+  design: ["Design", "Prepare specifications and references before sending orders to production."],
+  production: ["Production", "Review assigned work, blocking reports, and shipment readiness."],
+  delivery: ["Delivery", "Track readiness, courier progress, and delivery exceptions."],
+};
+const deliveryViews = ["READY_TO_SHIP", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED", "FAILED_DELIVERY", "RETURNING", "RETURNED"];
+export function TrackingOrder() {
+  const { id } = useParams();
+  const [search] = useSearchParams();
+  return <Tracking orderId={id} initialPanel={search.get("panel")} />;
+}
+
+export function Tracking({ context = "ALL", department, work, orderId, initialPanel, initialCourierStatus = "", embedded, onChange }) {
   const user = useUser();
-  const [filters, setFilters] = useState(() => defaultTrackingFilters(user));
-  const result = useApi("/tracking?" + params(filters));
+  const location = useLocation();
+  const specialized = Boolean(department || work || orderId);
+  const defaults = () => specialized
+    ? { ...clearTrackingFilters(), courierStatus: initialCourierStatus, ...(work || department !== "delivery" ? { sort: "issuesFirst" } : {}) }
+    : defaultTrackingFilters(user);
+  const [filters, setFilters] = useState(() => location.state?.trackingContext === context && !orderId && location.state?.trackingFilters
+    ? location.state.trackingFilters : defaults());
+  const search = useDebounced(filters.search || "");
+  const result = useApi("/tracking?" + params({ ...filters, search, context, department, work, order: orderId }));
   const types = useApi(
     can(user, P["tracking.issue"].create)
       ? "/tracking/issue-types?limit=100"
@@ -462,6 +482,18 @@ export function Tracking() {
     [error, setError] = useState(""),
     [message, setMessage] = useState("");
   const inFlight = useRef(false);
+  const openedInitial = useRef(false);
+  useEffect(() => {
+    const row = result.data?.items[0];
+    if (openedInitial.current || !orderId || !row) return;
+    const allowed = {
+      issues: can(user, P["tracking.issue"].view),
+      history: can(user, P.audit.view),
+      report: can(user, P["tracking.issue"].create) && !row.deleted,
+    };
+    if (allowed[initialPanel]) setModal({ kind: initialPanel, order: row });
+    openedInitial.current = true;
+  }, [initialPanel, orderId, result.data, user]);
   useEffect(() => {
     const timer = setInterval(() => {
       if (!document.hidden && !inFlight.current) result.reload();
@@ -512,7 +544,7 @@ export function Tracking() {
   }
   function resetFilters(defaults) {
     setFilters(
-      defaults ? defaultTrackingFilters(user) : clearTrackingFilters(),
+      defaults ? (specialized ? { ...clearTrackingFilters(), courierStatus: initialCourierStatus, sort: "issuesFirst" } : defaultTrackingFilters(user)) : clearTrackingFilters(),
     );
     setSelected([]);
   }
@@ -525,6 +557,7 @@ export function Tracking() {
     try {
       await operation();
       result.reload();
+      onChange?.();
       setMessage(success);
       if (close) setModal(null);
       return true;
@@ -591,12 +624,24 @@ export function Tracking() {
       ["READY_TO_SHIP", "AT_PRODUCTION"].includes(s),
     ),
   );
+  const selectedRows = rows.filter((order) => selected.includes(order._id));
+  const bulkAllowed = (stage) => selectedRows.length > 0 && selectedRows.every((order) => order.allowedTargets.includes(stage));
+  const orderLink = (o) => o.canViewOrder ? `/commercial/orders/${o._id}` : `/operations/order/${o._id}`;
+  const returnState = { returnTo: location.pathname + location.search, trackingFilters: filters, trackingContext: context };
   return (
+    <>
+    {department && <PageHeader title={departments[department][0]} description={departments[department][1]}><Link to="/tracking">All tracking</Link></PageHeader>}
+    {orderId && !embedded && <PageHeader title={rows[0]?.orderNumber || "Order operations"} description="Production, assignments, media, and reports for this order." />}
+    {department === "delivery" && <div className="tabs erp-tabs" role="group" aria-label="Delivery status">
+      {[["", "All shipments"], ...deliveryViews.map((status) => [status, human(status)])].map(([key, label]) =>
+        <button key={key} aria-pressed={(filters.courierStatus || "") === key} className={(filters.courierStatus || "") === key ? "active" : ""} onClick={() => change("courierStatus", key)}>{label}</button>
+      )}
+    </div>}
     <div className="tracking-page" dir="rtl" lang="ar">
-      <header className="tracking-page-heading">
-        <h1>
+      {!embedded && <><header className="tracking-page-heading">
+        {specialized ? <h2><ShoppingBag size={19} aria-hidden="true" /> قائمة الطلبات</h2> : <h1>
           <ShoppingBag size={22} aria-hidden="true" /> الطلبات
-        </h1>
+        </h1>}
         <button
           onClick={result.reload}
           disabled={busy || result.loading}
@@ -640,9 +685,9 @@ export function Tracking() {
             </strong>
           </div>
         ))}
-      </section>
+      </section></>}
       <div className="panel tracking-panel" aria-busy={busy || result.loading}>
-        <div className="tracking-filters">
+        {!orderId && <><div className="tracking-filters">
           <label className="tracking-search">
             <Search size={16} />
             <input
@@ -672,13 +717,18 @@ export function Tracking() {
           >
             <ArrowDownUp size={18} />
           </button>
-          <details className="tracking-filter-details">
+          <details className="tracking-filter-details" onKeyDown={(event) => {
+            if (event.key !== "Escape" || !event.currentTarget.open) return;
+            event.stopPropagation();
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+          }}>
             <summary aria-label="تصفية الطلبات">
               <SlidersHorizontal size={18} />
               <span>الفلاتر</span>
             </summary>
             <div className="filter-grid">
-              <Field label="مرحلة الإنتاج">
+              {!department && <Field label="مرحلة الإنتاج">
                 <select
                   aria-label="مرحلة الإنتاج"
                   value={filters.stage || ""}
@@ -691,7 +741,7 @@ export function Tracking() {
                     </option>
                   ))}
                 </select>
-              </Field>
+              </Field>}
               <Field label="حالة البلاغات">
                 <select
                   aria-label="حالة البلاغات"
@@ -704,7 +754,7 @@ export function Tracking() {
                   <option value="NONE">دون بلاغات مفتوحة</option>
                 </select>
               </Field>
-              <Field label="حالة التوصيل">
+              {department !== "design" && department !== "production" && <Field label="حالة التوصيل">
                 <select
                   value={filters.courierStatus || ""}
                   onChange={(e) => change("courierStatus", e.target.value)}
@@ -726,7 +776,7 @@ export function Tracking() {
                     </option>
                   ))}
                 </select>
-              </Field>
+              </Field>}
               <Field label="الموظف">
                 <select
                   value={filters.employee || ""}
@@ -845,7 +895,7 @@ export function Tracking() {
             </div>
           </details>
         </div>
-        <nav className="tracking-view-tabs" aria-label="مراحل الطلبات">
+        {!department && <nav className="tracking-view-tabs" aria-label="مراحل الطلبات">
           {[
             ["", "الكل"],
             ["PREPARING", "قيد التحضير"],
@@ -861,7 +911,7 @@ export function Tracking() {
               {label}
             </button>
           ))}
-        </nav>
+        </nav>}</>}
         <ErrorBox
           error={error || result.error || types.error || employees.error}
         />
@@ -890,8 +940,10 @@ export function Tracking() {
               تحديد الصفحة
             </label>
             <span>{selected.length} محدد</span>
-            {can(user, P.tracking.markReady) &&
-              rows.some((o) => o.allowedTargets.includes("READY_TO_SHIP")) && (
+            {bulkAllowed("AT_PRODUCTION") && (
+              <button disabled={busy || result.loading} onClick={() => bulk("AT_PRODUCTION")}>نقل المحدد إلى الإنتاج</button>
+            )}
+            {bulkAllowed("READY_TO_SHIP") && (
                 <button
                   disabled={busy || result.loading || !selected.length}
                   onClick={() => bulk("READY_TO_SHIP")}
@@ -908,6 +960,11 @@ export function Tracking() {
             title="لا توجد طلبات في هذه القائمة"
             text="جرّب مرحلة أخرى أو غيّر البحث."
           />
+        ) : embedded === "issues" ? (
+          <div className="modal-body">
+            {!rows[0].deleted && can(user, P["tracking.issue"].create) && <button onClick={() => open("report", rows[0])}>إبلاغ عن مشكلة</button>}
+            <IssueList key={rows[0].revision} order={rows[0]} busy={busy} perform={perform} />
+          </div>
         ) : (
           <div
             className="tracking-list"
@@ -992,8 +1049,8 @@ export function Tracking() {
                         order={o}
                         onOpen={() => open("image", o)}
                       />
-                      {o.canViewOrder ? (
-                        <Link to={`/orders/${o._id}`}>
+                      {!embedded && (o.canViewOrder || (!orderId && specialized)) ? (
+                        <Link to={orderLink(o)} state={returnState}>
                           <bdi>{o.orderNumber}</bdi>
                         </Link>
                       ) : (
@@ -1234,8 +1291,8 @@ export function Tracking() {
                                 نقل إلى {stageLabel(t)}
                               </button>
                             ))}
-                          {o.canViewOrder && (
-                            <Link to={`/orders/${o._id}`}>عرض الطلب</Link>
+                          {o.canViewOrder && !embedded && (
+                            <Link to={orderLink(o)} state={returnState}>عرض الطلب</Link>
                           )}
                           {can(user, P.audit.view) && (
                             <button onClick={() => open("history", o)}>
@@ -1351,6 +1408,7 @@ export function Tracking() {
         </Modal>
       )}
     </div>
+    </>
   );
 }
 function ReportForm({ types, busy, onSend }) {

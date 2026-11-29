@@ -84,6 +84,14 @@ export function useApi(path, { keepPreviousData = true } = {}) {
   const { data, loading, error } = state;
   return { data, loading, error, reload };
 }
+export function useDebounced(value, delay = 250) {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return debounced;
+}
 export const ConfigContext = createContext(null);
 export const useConfig = () => useContext(ConfigContext);
 export const money = (n) =>
@@ -96,12 +104,13 @@ export const human = (s) =>
     .toLowerCase()
     .replace(/_/g, " ")
     .replace(/\b\w/g, (c) => c.toUpperCase());
-export const date = (d) =>
+export const date = (d, withTime = false) =>
   d
     ? new Intl.DateTimeFormat("en-GB", {
         day: "2-digit",
         month: "short",
         year: "numeric",
+        ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}),
         timeZone: "Africa/Algiers",
       }).format(new Date(d))
     : "—";

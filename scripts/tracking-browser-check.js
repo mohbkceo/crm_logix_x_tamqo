@@ -82,6 +82,7 @@ for (const [name, role, operationalRoles, permissions] of [
       ...reportPermissions,
       P.tracking.moveToProduction,
       P.tracking.moveToPreparing,
+      P.tracking.bulkUpdate,
       P["tracking.contacts"].view,
     ],
   ],
@@ -146,19 +147,19 @@ async function login(name) {
   await page.getByLabel("Email", { exact: true }).fill(`${name}@tracking.test`);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("heading", { name: "Tracking", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "الطلبات", exact: true }).waitFor();
   await page.getByText("Loading workspace data…").waitFor({ state: "hidden" });
 }
 try {
   await login("sales");
   await page.locator(".tracking-filter-details > summary").click();
-  await expect(page.getByLabel("Order lifecycle", { exact: true })).toHaveValue(
+  await expect(page.getByLabel("دورة حياة الطلب", { exact: true })).toHaveValue(
     "ACTIVE",
   );
-  await expect(page.getByLabel("Sort", { exact: true })).toHaveValue(
+  await expect(page.getByLabel("الترتيب", { exact: true })).toHaveValue(
     "issuesFirst",
   );
-  await page.getByRole("link", { name: "Tracking", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Production", exact: true }).waitFor();
   await goto("/orders/new");
   await page.getByLabel("Customer name *").fill("Browser Tracking Customer");
   await page.getByLabel("Primary phone *").fill("0550123456");
@@ -198,135 +199,125 @@ try {
     exact: true,
   });
   await row.waitFor();
-  await expect(
-    row.getByRole("button", {
-      name: `${saved.orderNumber}: Preparing`,
-      exact: true,
-    }),
-  ).toBeDisabled();
+  await expect(row.locator(".tracking-stage-current")).toHaveText("قيد التحضير");
+  await expect(row.locator("button.tracking-stage-current")).toHaveCount(0);
   await login("designer");
+  await goto(`/orders/${saved._id}?tab=finance`);
+  await expect(page.getByRole("heading", { name: "Access has not been assigned" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Orders", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Control+k");
+  const command = page.getByRole("dialog", { name: "Search workspace" });
+  await command.getByRole("searchbox").fill(saved.orderNumber);
+  await expect(command.getByText("No matching records in this business context.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await goto("/operations/design");
+  await expect(row).toBeVisible();
+  await goto("/tracking");
+  await page.getByLabel("تصفية الطلبات").click();
   await expect(
-    page.getByLabel("Production stage", { exact: true }),
+    page.getByLabel("مرحلة الإنتاج", { exact: true }),
   ).toHaveValue("PREPARING");
-  const chips = page.getByRole("group", { name: "Quick filters", exact: true });
-  await chips.getByRole("button", { name: /^≥ 4 Days/ }).click();
+  const chips = page.getByRole("group", { name: "فلاتر سريعة", exact: true });
+  await chips.getByRole("button", { name: /^4 أيام فأكثر/ }).click();
   await expect(
-    chips.getByRole("button", { name: /^≥ 4 Days/ }),
+    chips.getByRole("button", { name: /^4 أيام فأكثر/ }),
   ).toHaveAttribute("aria-pressed", "true");
   await page
-    .getByRole("heading", { name: "No orders in this queue", exact: true })
+    .getByRole("heading", { name: "لا توجد طلبات في هذه القائمة", exact: true })
     .waitFor();
-  await chips.getByRole("button", { name: /^New(?:\s|$)/ }).click();
+  await chips.getByRole("button", { name: /^جديد/ }).click();
   await row.waitFor(); // New OR >= 4 Days, not an impossible age intersection.
   await page
-    .getByRole("button", { name: "Clear Filters", exact: true })
+    .getByRole("button", { name: "مسح الفلاتر", exact: true })
     .click();
   await expect(
-    page.getByLabel("Production stage", { exact: true }),
+    page.getByLabel("مرحلة الإنتاج", { exact: true }),
   ).toHaveValue("");
   await page
-    .getByRole("button", { name: "Reset to My Default View", exact: true })
+    .getByRole("button", { name: "عرضي الافتراضي", exact: true })
     .click();
   await expect(
-    page.getByLabel("Production stage", { exact: true }),
+    page.getByLabel("مرحلة الإنتاج", { exact: true }),
   ).toHaveValue("PREPARING");
   await expect(chips.locator('[aria-pressed="true"]')).toHaveCount(0);
-  await expect(row.getByRole("button", { name: /as Important/ })).toHaveCount(
+  await expect(row.getByRole("button", { name: /كمهم/ })).toHaveCount(
     0,
   );
-  const moveToProduction = `${saved.orderNumber}: Preparing → At Production`;
+  const moveToProduction = "نقل طلب Browser Tracking Customer إلى قيد الإنتاج";
+  await page.getByLabel("تصفية الطلبات").click();
   await page
     .getByRole("button", { name: moveToProduction, exact: true })
     .click();
   await page
     .getByRole("status")
-    .filter({ hasText: "Moved to At Production" })
+    .filter({ hasText: "تم النقل إلى قيد الإنتاج" })
     .waitFor();
+  await page.getByLabel("تصفية الطلبات").click();
   await page
-    .getByLabel("Production stage", { exact: true })
+    .getByLabel("مرحلة الإنتاج", { exact: true })
     .selectOption("AT_PRODUCTION");
+  await page.getByLabel("تصفية الطلبات").click();
+  const actionsMenu = page.getByRole("region", { name: `إجراءات الطلب ${saved.orderNumber}` });
+  await row.getByLabel(`إجراءات إضافية للطلب ${saved.orderNumber}`).click();
+  await actionsMenu.getByRole("button", { name: "نقل إلى قيد التحضير", exact: true }).click();
+  await page.getByLabel("تصفية الطلبات").click();
   await page
-    .getByRole("button", {
-      name: `${saved.orderNumber}: At Production → Preparing`,
-      exact: true,
-    })
-    .click();
-  await page
-    .getByLabel("Production stage", { exact: true })
+    .getByLabel("مرحلة الإنتاج", { exact: true })
     .selectOption("PREPARING");
+  await page.getByLabel("تصفية الطلبات").click();
   await page
     .getByRole("button", { name: moveToProduction, exact: true })
     .waitFor();
-  await row.getByRole("button", { name: "Report", exact: true }).click();
+  await row.getByRole("button", { name: "إبلاغ عن مشكلة", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog
-    .getByLabel("Issue Type", { exact: true })
+    .getByLabel("نوع المشكلة", { exact: true })
     .selectOption({ label: "Other" });
   assert.equal(await dialog.getByRole("radio").count(), 3);
-  await dialog.getByLabel("Information", { exact: true }).check();
-  await dialog.getByRole("button", { name: "Send", exact: true }).click();
+  await dialog.getByLabel("معلومات", { exact: true }).check();
+  await dialog.getByRole("button", { name: "إرسال", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  await row.getByRole("button", { name: /1 open report/ }).click();
-  await dialog.getByText(/Reported by designer/).waitFor();
+  await row.getByRole("button", { name: /1 بلاغ مفتوح/ }).click();
+  await dialog.getByText(/أبلغ عنه designer/).waitFor();
   await expect(
-    dialog.getByRole("link", { name: "Contact Reporter" }),
+    dialog.getByRole("link", { name: "التواصل مع مُقدّم البلاغ" }),
   ).toHaveAttribute("href", "https://wa.me/213770987654");
   const imageFile = { name: "attachment.png", mimeType: "image/png", buffer: image };
-  await dialog.getByText("Attachments (0)", { exact: true }).click();
+  await dialog.getByText("المرفقات (0)", { exact: true }).click();
   await dialog.getByLabel("Add image", { exact: true }).setInputFiles(imageFile);
   await dialog.getByRole("button", { name: "Upload image", exact: true }).click();
-  await dialog.getByText("Attachments (1)", { exact: true }).waitFor();
+  await dialog.getByText("المرفقات (1)", { exact: true }).waitFor();
   const firstAttachment = (await TrackingIssue.findOne({ orderId: saved._id })).attachments[0].public_id;
   await dialog.getByLabel("Replace image 1", { exact: true }).setInputFiles(imageFile);
   await dialog.getByRole("button", { name: "Replace image", exact: true }).click();
   await expect.poll(async () => (await TrackingIssue.findOne({ orderId: saved._id })).attachments[0].public_id).not.toBe(firstAttachment);
   await expect(dialog.getByRole("button", { name: "Replace image", exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Remove image 1", exact: true }).click();
-  await dialog.getByText("Attachments (0)", { exact: true }).waitFor();
+  await dialog.getByText("المرفقات (0)", { exact: true }).waitFor();
   assert.equal((await Order.findById(saved._id)).tracking.stage, "PREPARING");
-  await dialog.getByRole("button", { name: "Resolve", exact: true }).click();
-  await dialog.getByText(/Resolved by designer/).waitFor();
+  await dialog.getByRole("button", { name: "تحديد كمحلول", exact: true }).click();
+  await dialog.getByText(/تم الحل بواسطة designer/).waitFor();
   assert.equal(await dialog.getByRole("textbox").count(), 0);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
-  await page
-    .getByRole("button", { name: moveToProduction, exact: true })
-    .click();
-  await page
-    .getByRole("status")
-    .filter({ hasText: "Moved to At Production" })
-    .waitFor();
+  await row.getByRole("checkbox", { name: `تحديد ${saved.orderNumber}` }).check();
+  await page.getByRole("button", { name: "نقل المحدد إلى الإنتاج", exact: true }).click();
+  await expect.poll(async () => (await Order.findById(saved._id)).tracking.stage).toBe("AT_PRODUCTION");
+
   await login("production");
+  await page.getByLabel("تصفية الطلبات").click();
   await expect(
-    page.getByLabel("Production stage", { exact: true }),
+    page.getByLabel("مرحلة الإنتاج", { exact: true }),
   ).toHaveValue("AT_PRODUCTION");
   await row.waitFor();
-  await chips.getByRole("button", { name: /^New(?:\s|$)/ }).click();
-  await chips.getByRole("button", { name: /^No Issues/ }).click();
+  await chips.getByRole("button", { name: /^جديد/ }).click();
+  await chips.getByRole("button", { name: /^دون مشكلات/ }).click();
+  await page.getByLabel("تصفية الطلبات").click();
   await row.waitFor();
-  await page
-    .getByRole("button", {
-      name: `${saved.orderNumber}: At Production → Ready to Ship`,
-      exact: true,
-    })
-    .click();
-  await page
-    .getByLabel("Production stage", { exact: true })
-    .selectOption("READY_TO_SHIP");
-  await page
-    .getByRole("checkbox", { name: `Select ${saved.orderNumber}`, exact: true })
-    .check();
-  await page
-    .getByRole("button", { name: "Return to production", exact: true })
-    .click();
-  await page
-    .getByRole("status")
-    .filter({ hasText: "Bulk operation completed" })
-    .waitFor();
-  await page
-    .getByLabel("Production stage", { exact: true })
-    .selectOption("AT_PRODUCTION");
-  await row.waitFor();
+  await expect(row.locator("button.tracking-stage-current")).toHaveCount(0);
+  await expect(row.getByRole("checkbox", { name: `تحديد ${saved.orderNumber}` })).toBeDisabled();
+  await expect.poll(async () => (await Order.findById(saved._id)).tracking.stage).toBe("AT_PRODUCTION");
+
   await page.screenshot({
     path: path.join(output, "desktop.png"),
     fullPage: true,
@@ -350,59 +341,58 @@ try {
     ),
     "Tracking must not overflow mobile viewport",
   );
-  assert.equal(
-    await row
-      .getByRole("button", { name: /At Production → Preparing/ })
-      .count(),
-    0,
-  );
-  await row.getByLabel(`More actions for ${saved.orderNumber}`).click();
+  await row.getByLabel(`إجراءات إضافية للطلب ${saved.orderNumber}`).click();
+  await expect(actionsMenu.getByRole("button", { name: /إلى قيد التحضير/ })).toHaveCount(0);
   await expect(
-    row.getByText("Contact permission required").first(),
+    actionsMenu.getByText("Contact permission required").first(),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1440, height: 1000 });
   await login("admin");
   await row
     .getByRole("button", {
-      name: `Mark ${saved.orderNumber} as Important`,
+      name: `تمييز ${saved.orderNumber} كمهم`,
       exact: true,
     })
     .click();
   await expect(
     row.getByRole("button", {
-      name: `Unmark ${saved.orderNumber} as Important`,
+      name: `إلغاء تمييز ${saved.orderNumber} كمهم`,
       exact: true,
     }),
   ).toHaveAttribute("aria-pressed", "true");
-  await chips.getByRole("button", { name: /^Important/ }).click();
+  await page.getByLabel("تصفية الطلبات").click();
+  await chips.getByRole("button", { name: /^مهم/ }).click();
+  await page.getByLabel("تصفية الطلبات").click();
   await row.waitFor();
   await row
     .getByRole("button", {
-      name: `Unmark ${saved.orderNumber} as Important`,
+      name: `إلغاء تمييز ${saved.orderNumber} كمهم`,
       exact: true,
     })
     .click();
   await page
-    .getByRole("heading", { name: "No orders in this queue", exact: true })
+    .getByRole("heading", { name: "لا توجد طلبات في هذه القائمة", exact: true })
     .waitFor();
+  await page.getByLabel("تصفية الطلبات").click();
   await page
-    .getByRole("button", { name: "Reset to My Default View", exact: true })
+    .getByRole("button", { name: "عرضي الافتراضي", exact: true })
     .click();
   await page
-    .getByLabel("Production stage", { exact: true })
+    .getByLabel("مرحلة الإنتاج", { exact: true })
     .selectOption("PREPARING");
-  await page.getByRole("link", { name: "My profile", exact: true }).click();
+  await page.getByLabel("Account menu").click();
+  await page.getByRole("link", { name: "My Profile", exact: true }).click();
   await page
     .getByRole("heading", { name: "My profile", exact: true })
     .waitFor();
-  await page.getByRole("link", { name: "Tracking", exact: true }).click();
+  await goto("/tracking");
   await expect(
-    page.getByLabel("Production stage", { exact: true }),
+    page.getByLabel("مرحلة الإنتاج", { exact: true }),
   ).toHaveValue("");
   await row.waitFor();
-  await goto("/settings");
-  await page.getByRole("link", { name: "Tracking · Issue Types" }).click();
+  await goto("/settings/tracking");
+
   await page
     .getByRole("heading", { name: "Tracking settings", exact: true })
     .waitFor();
@@ -455,7 +445,7 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(failedRequests, []);
   console.log(
-    "Tracking browser passed: Cloudinary order/report upload, preview, replacement and removal; sales creation; Designer toggle; reports/resolve; Production single/bulk; role visibility; desktop/mobile; settings/profile; no console/API errors or courier requests.",
+    "Tracking browser passed: Cloudinary order/report upload, preview, replacement and removal; sales creation; Designer toggle; reports/resolve; bulk design handoff and manual-courier readiness restrictions; role visibility; desktop/mobile; settings/profile; no console/API errors or courier requests.",
   );
   console.log(`Screenshots: ${output}`);
 } finally {

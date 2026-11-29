@@ -17,11 +17,14 @@ export const managedPublicId = (id) =>
   /^logix-crm\/(orders|issues)\/[a-f0-9-]{36}$/.test(id || "");
 export const checksum = (buffer) =>
   createHash("sha256").update(buffer).digest("hex");
+export const cloudinaryConfigured = () => Boolean(
+  process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET,
+);
 export function configuredCloudinary() {
   const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } =
     process.env;
   assert(
-    CLOUDINARY_CLOUD_NAME && CLOUDINARY_API_KEY && CLOUDINARY_API_SECRET,
+    cloudinaryConfigured(),
     "Image storage is not configured. Contact an administrator.",
     503,
     "MEDIA_UNAVAILABLE",

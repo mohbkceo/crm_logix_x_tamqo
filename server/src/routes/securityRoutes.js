@@ -14,10 +14,11 @@ import {
   can,
   requirePermission,
   requireBusinesses,
+  businessContext,
 } from "../authorization.js";
 import { PERMISSIONS, ROLES, BUSINESSES } from "../../../shared/permissions.js";
 import { assert } from "../errors.js";
-import { pagination, objectId } from "../services/filters.js";
+import { pagination, objectId, escapeRegex } from "../services/filters.js";
 import { transaction } from "../services/orderService.js";
 import { OPERATIONAL_ROLES } from '../../../shared/tracking.js';
 import { validateWhatsApp, validateOperationalRoles } from '../services/profileService.js';
@@ -42,7 +43,7 @@ const manageable = (actor, target) => {
     403,
   );
 };
-const userFilter = (user) =>
+export const userFilter = (user) =>
   user.role === "SUPER_ADMIN"
     ? {}
     : {
@@ -55,7 +56,12 @@ r.get("/users", requirePermission(P.users.view), async (req, res) => {
     "Administrator required",
     403,
   );
-  res.json(await User.find(userFilter(req.user)).select(can(req.user, P['tracking.contacts'].view) ? '+whatsappPhone' : '').sort({ name: 1 }));
+  const filter = userFilter(req.user);
+  const context = businessContext(req.user, req.query.context);
+  if (context) filter.$and = [{ $or: [{ businessAccess: context }, { role: "SUPER_ADMIN" }] }];
+  if (req.query.search) filter.name = { $regex: escapeRegex(z.string().max(100).parse(req.query.search)), $options: "i" };
+  if (req.query.id) filter._id = objectId(req.query.id);
+  res.json(await User.find(filter).select(can(req.user, P['tracking.contacts'].view) ? '+whatsappPhone' : '').sort({ name: 1 }));
 });
 r.get("/users/:id", requirePermission(P.users.view), async (req, res) => {
   const user = await User.findById(objectId(req.params.id));
