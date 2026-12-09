@@ -187,6 +187,10 @@ ONLINE requires the entire order paid; use MIXED for prepaid products with unpai
 
 Tamqo and Logix each have their own expense manager, configurable categories, search, date/category/payment filters, sorting, pagination, edits and deletion. Expense KPIs reflect the selected filters, including today/month/year intersections, category/month breakdowns and equal-period growth. Category names are snapshotted. No partnership expenses, invented COGS or product margins are calculated. Expenses never modify an order's sales values.
 
+## Meta and landing pages
+
+Use **Settings → Integrations → Meta & landing pages** to manage ad accounts, web pixels and page assignments. The [setup guide](docs/meta-landing-pages.md) covers the landing connector, supported events and permissions.
+
 ## ABEX TMS integration
 
 ABEX TMS uses encrypted per-agency credentials and maps provider territory, product, and workflow UUIDs. The CRM commits the order before attempting a parcel. Ambiguous writes require reconciliation, and shipment creation and readiness can be paused with `ABEX_WRITES_ENABLED=false`.

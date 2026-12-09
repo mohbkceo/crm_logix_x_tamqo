@@ -3894,3 +3894,13 @@ input[type="checkbox"].switch:focus-visible {
     transition: none;
   }
 }
+.meta-fields {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+fieldset.meta-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}

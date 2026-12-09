@@ -189,6 +189,7 @@ export const sections = [
         roles: admins,
       }),
       entry("/settings/integrations", "Integrations", Plug, [
+        P.meta.manage,
         P.settings.view,
         P.deliveryAgencies.view,
       ]),

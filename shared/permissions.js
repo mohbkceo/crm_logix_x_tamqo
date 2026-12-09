@@ -1,6 +1,7 @@
 export const ROLES = ['SUPER_ADMIN', 'ADMIN', 'EMPLOYEE'];
 export const BUSINESSES = ['LOGIX', 'TAMQO'];
 const groups = {
+  meta: ['manage'],
   tracking: ['view','viewAll','moveToProduction','moveToPreparing','markReady','revertReady','bulkUpdate','assign'],
   'tracking.issue': ['create','resolve','view'],
   'tracking.issueTypes': ['manage'],

@@ -5,6 +5,7 @@ import { Badge, ErrorBox, Loading, PageHeader, Panel } from "../../components";
 import { Agencies } from "../../pages/Agencies";
 import { Settings } from "../../pages/Settings";
 import { TelegramSettings } from "../../pages/TelegramSettings";
+import { MetaSettings } from "../../pages/MetaSettings";
 import { AuditView, RegistrationSettings } from "../../pages/Administration";
 import { ImportData } from "../../pages/ImportData";
 import { analyticsRead } from "../../app/navigation/sections";
@@ -78,11 +79,13 @@ export function Integrations() {
           ["cloudinary", "Cloudinary"],
         ]
       : []),
+    ...(can(user, P.meta.manage) ? [["meta", "Meta & landing pages"]] : []),
   ];
   return (
     <SettingsTabs title="Integrations" options={options}>
       {(tab) =>
         ({
+          meta: <MetaSettings />,
           agencies: <Agencies heading="h2" />,
           delivery: <Settings mode="delivery" />,
           telegram: <TelegramSettings />,

@@ -29,6 +29,7 @@ import { abexWebhookRoutes } from "./routes/abexWebhookRoutes.js";
 import { telegramRoutes } from "./routes/telegramRoutes.js";
 import { customerRoutes } from './routes/customerRoutes.js';
 import { workspaceRoutes } from "./routes/workspaceRoutes.js";
+import { metaRoutes, publicMetaConfig } from "./routes/metaRoutes.js";
 import { createTelegramWebhookRouter, webhookHooks } from "./services/notifications/telegram/telegramWebhook.js";
 import { P, can, requirePermission } from "./authorization.js";
 import { deliveryService } from "./services/delivery/deliveryService.js";
@@ -83,7 +84,9 @@ app.get("/api/health", (_req, res) =>
   }),
 );
 app.use("/api/auth", authRoutes);
+app.get("/api/public/meta/:id", publicMetaConfig);
 app.use("/api", requireAuth);
+app.use("/api/settings/meta/:business", metaRoutes);
 app.use('/api/customers', customerRoutes);
 app.use("/api/workspace", workspaceRoutes);
 app.use("/api", securityRoutes);
