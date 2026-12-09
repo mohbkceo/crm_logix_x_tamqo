@@ -7,6 +7,7 @@ import {
   ChartNoAxesCombined,
   CircleAlert,
   ClipboardList,
+  PhoneCall,
   Database,
   Gauge,
   Handshake,
@@ -58,6 +59,7 @@ export const sections = [
     "Commercial",
     [
       entry("/commercial/orders", "Orders", ShoppingBag, orderRead),
+      entry("/commercial/orders-auto", "Orders (auto)", PhoneCall, [P.autoOrders.view]),
       entry("/commercial/direct-sales", "Direct Sales", BadgeDollarSign, [
         P.sales.viewOwn,
         P.sales.viewAll,
@@ -190,6 +192,10 @@ export const sections = [
       }),
       entry("/settings/integrations", "Integrations", Plug, [
         P.meta.manage,
+        P.meta.view,
+        P.meta.rules,
+        P.meta.events,
+        P.landingPages.manage,
         P.settings.view,
         P.deliveryAgencies.view,
       ]),

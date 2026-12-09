@@ -1,10 +1,18 @@
 import { Router } from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { MetaWorkspace } from "../models/meta.js";
-import { P, requirePermission, requireBusinesses } from "../authorization.js";
+import { MetaWorkspace, MetaSecret, MetaEvent } from "../models/meta.js";
+import { P, can, requireBusinesses } from "../authorization.js";
 import { audit } from "../models/security.js";
 import { assert } from "../errors.js";
+import { TelegramSetting } from "../models/telegram.js";
+import { OrderSource } from "../models/index.js";
+import { catalogModelFor } from "../services/catalogService.js";
+import { issueIntakeSecret } from "../services/intake/intakeService.js";
+import { shopifyConfigured } from "../services/shopify/shopifySync.js";
+import { postEvents, profileToken, retryEvent, DEFAULT_GRAPH_VERSION } from "../services/meta/metaEvents.js";
+import { escapeRegex, pagination } from "../services/filters.js";
+import { DEFAULT_CONVERSION_RULES, CONVERSION_MILESTONES, validateConversionRules } from "../../../shared/confirmation.js";
 import {
   encryptCredentials,
   decryptCredentials,
@@ -23,7 +31,31 @@ const accountId = z
   .pipe(assetId);
 const name = z.string().trim().min(1).max(100);
 const revision = z.number().int().min(-1);
-const profile = z.object({ name, accountId, pixelId: assetId });
+const hostname = z.string().trim().toLowerCase().regex(/^(?=.{1,253}$)([a-z0-9-]{1,63}\.)+[a-z]{2,63}$|^localhost$/, "Enter a domain such as www.example.com.");
+const profile = z.object({
+  name,
+  accountId: z.union([accountId, z.literal(""), z.null()]).optional().transform((v) => v || ""),
+  pixelId: assetId,
+  graphVersion: z.string().regex(/^v\d{2}\.0$/).optional().default(DEFAULT_GRAPH_VERSION),
+  browserEnabled: z.boolean().optional().default(true),
+  serverEnabled: z.boolean().optional().default(false),
+  mode: z.enum(["PRODUCTION", "TEST"]).optional().default("TEST"),
+  testEventCode: z.string().trim().regex(/^[A-Za-z0-9_-]{0,40}$/).optional().default(""),
+  domains: z.array(hostname).max(20).optional().default([]),
+  disabled: z.boolean().optional().default(false),
+}).refine((p) => p.mode !== "TEST" || !p.serverEnabled || p.testEventCode, "Test mode requires a Meta Test Event Code.");
+const mapping = z.object({
+  key: z.string().trim().regex(/^[\w:-]{1,80}$/, "Use letters, digits, colon or dash in product keys."),
+  label: z.string().trim().max(120).optional().default(""),
+  catalogItemId: id,
+  unitPrice: z.number().finite().min(0).max(1e9).nullable().optional(),
+  shopifyVariantId: z.string().trim().regex(/^\d{0,20}$/, "Enter the numeric Shopify variant ID.").optional().default(""),
+});
+const rules = z.array(z.object({
+  milestone: z.enum(Object.keys(CONVERSION_MILESTONES)),
+  eventName: z.string(),
+  enabled: z.boolean(),
+})).max(10);
 const page = z
   .object({
     name,
@@ -50,6 +82,12 @@ const page = z
       .array(z.enum(["PageView", "InitiateCheckout", "Lead"]))
       .max(3)
       .transform((values) => [...new Set(values)]),
+    intakeEnabled: z.boolean().optional().default(false),
+    landingVersion: z.string().trim().max(50).optional().default(""),
+    sourceId: id.nullable().optional(),
+    products: z.array(mapping).max(50).optional().default([]),
+    telegramDestinationIds: z.array(z.string().max(40)).max(10).optional().default([]),
+    shopifyEnabled: z.boolean().optional().default(false),
   })
   .refine(
     (data) => !data.enabled || (data.profileId && data.events.length),
@@ -57,23 +95,58 @@ const page = z
   );
 
 export const metaRoutes = Router({ mergeParams: true });
-metaRoutes.use(requirePermission(P.meta.manage), (req, res, next) => {
+// meta.manage keeps full control; narrower permissions cover one area each.
+const AREA = {
+  view: [P.meta.view, P.meta.manage, P.meta.rules, P.meta.events, P.landingPages.manage],
+  profiles: [P.meta.manage],
+  pages: [P.landingPages.manage, P.meta.manage],
+  rules: [P.meta.rules, P.meta.manage],
+  events: [P.meta.events, P.meta.manage],
+};
+const allow = (req, area) =>
+  assert(AREA[area].some((p) => can(req.user, p)), "Permission denied", 403);
+metaRoutes.use((req, res, next) => {
+  allow(req, "view");
   requireBusinesses(req.user, [req.params.business]);
   res.set("Cache-Control", "no-store");
   next();
 });
 
-function view(doc) {
+function view(doc, extra = {}) {
   return {
     profiles: doc?.profiles || [],
-    pages: doc?.pages || [],
+    pages: (doc?.pages || []).map((p) => {
+      const page = p.toObject?.() || p;
+      return { ...page, rules: page.rules?.length ? page.rules : DEFAULT_CONVERSION_RULES };
+    }),
     revision: doc?.__v ?? -1,
     hasCredential: !!doc?.hasCredential,
+    ...extra,
   };
 }
-metaRoutes.get("/", async (req, res) =>
-  res.json(view(await MetaWorkspace.findById(req.params.business))),
-);
+metaRoutes.get("/", async (req, res) => {
+  const [doc, telegram, sources, products] = await Promise.all([
+    MetaWorkspace.findById(req.params.business),
+    TelegramSetting.findById("telegram").select("destinations._id destinations.name destinations.enabled").lean(),
+    OrderSource.find({ active: true }).select("name").sort({ sortOrder: 1, name: 1 }).lean(),
+    catalogModelFor(req.params.business).find({ active: true }).select("name price").sort({ sortOrder: 1, name: 1 }).lean(),
+  ]);
+  res.json(view(doc, {
+    options: {
+      telegramDestinations: (telegram?.destinations || []).map((d) => ({ _id: String(d._id), name: d.name, enabled: d.enabled !== false })),
+      sources,
+      products,
+      shopifyConfigured: shopifyConfigured(),
+      milestones: CONVERSION_MILESTONES,
+    },
+    can: {
+      profiles: AREA.profiles.some((p) => can(req.user, p)),
+      pages: AREA.pages.some((p) => can(req.user, p)),
+      rules: AREA.rules.some((p) => can(req.user, p)),
+      events: AREA.events.some((p) => can(req.user, p)),
+    },
+  }));
+});
 
 async function editable(req) {
   const doc =
@@ -106,6 +179,7 @@ for (const [collection, schema] of [
   ["pages", page],
 ]) {
   metaRoutes.put("/" + collection + "/:itemId", async (req, res) => {
+    allow(req, collection);
     const doc = await editable(req);
     const data = schema.parse(req.body);
     const itemId = req.params.itemId;
@@ -121,9 +195,16 @@ for (const [collection, schema] of [
         "This landing page is already registered.",
         409,
       );
+      assert(new Set(data.products.map((m) => m.key)).size === data.products.length,
+        "Each product key can be mapped once.");
+      for (const m of data.products)
+        assert(await catalogModelFor(req.params.business).exists({ _id: m.catalogItemId }),
+          "Map each product to an ERP catalog item of this business.");
+      assert(!data.sourceId || await OrderSource.exists({ _id: data.sourceId }), "Choose an order source.");
+      assert(!data.intakeEnabled || data.products.length, "Map at least one product before enabling order intake.");
     }
     if (item) item.set(data);
-    else doc[collection].push(data);
+    else doc[collection].push(collection === "pages" ? { ...data, rules: DEFAULT_CONVERSION_RULES } : data);
     await save(
       req,
       res,
@@ -133,15 +214,18 @@ for (const [collection, schema] of [
     );
   });
   metaRoutes.delete("/" + collection + "/:itemId", async (req, res) => {
+    allow(req, collection);
     const doc = await editable(req);
     const item = doc[collection].id(id.parse(req.params.itemId));
     assert(item, "Record not found.", 404);
+    if (collection === "pages") await MetaSecret.deleteOne({ _id: String(item._id) });
     if (collection === "profiles")
       assert(
         !doc.pages.some((p) => p.profileId?.equals(item._id)),
         "Reassign or unlink the pages using this profile first.",
         409,
       );
+    if (collection === "profiles") await MetaSecret.deleteOne({ _id: String(item._id) });
     item.deleteOne();
     await save(
       req,
@@ -154,6 +238,7 @@ for (const [collection, schema] of [
 }
 
 metaRoutes.put("/connection", async (req, res) => {
+  allow(req, "profiles");
   const doc = await editable(req);
   const token = z
     .string()
@@ -180,6 +265,7 @@ async function tokenFor(business) {
   return decryptCredentials(connection.credential).token;
 }
 metaRoutes.get("/accounts", async (req, res) => {
+  allow(req, "profiles");
   res.json(
     await metaRequest(await tokenFor(req.params.business), "me/adaccounts", {
       after: z.string().max(4096).optional().parse(req.query.after),
@@ -189,6 +275,7 @@ metaRoutes.get("/accounts", async (req, res) => {
 metaRoutes
   .route("/accounts/:accountId/pixels")
   .get(async (req, res) => {
+    allow(req, "profiles");
     const edge = "act_" + accountId.parse(req.params.accountId) + "/adspixels";
     res.json(
       await metaRequest(await tokenFor(req.params.business), edge, {
@@ -197,6 +284,7 @@ metaRoutes
     );
   })
   .post(async (req, res) => {
+    allow(req, "profiles");
     const account = accountId.parse(req.params.accountId);
     const pixel = await metaRequest(
       await tokenFor(req.params.business),
@@ -214,12 +302,152 @@ metaRoutes
     res.status(201).json(pixel);
   });
 
+// ---- Data sources: Conversions API token, connection test, test events ----
+const findProfile = (doc, profileId) => {
+  const item = doc.profiles.id(id.parse(profileId));
+  assert(item, "Profile not found.", 404);
+  return item;
+};
+metaRoutes.put("/profiles/:profileId/token", async (req, res) => {
+  allow(req, "profiles");
+  const doc = await editable(req);
+  const item = findProfile(doc, req.params.profileId);
+  const token = z.string().trim().min(20).max(8192).nullable().parse(req.body.token);
+  if (token) {
+    await MetaSecret.updateOne(
+      { _id: String(item._id) },
+      { $set: { kind: "CAPI_TOKEN", business: doc._id, encrypted: encryptCredentials({ token }) } },
+      { upsert: true },
+    );
+  } else await MetaSecret.deleteOne({ _id: String(item._id) });
+  item.hasCapiToken = Boolean(token);
+  item.tokenUpdatedAt = new Date();
+  item.health = { status: "UNKNOWN" };
+  await save(req, res, doc, token ? "META_CAPI_TOKEN_SAVED" : "META_CAPI_TOKEN_REMOVED", item.id);
+});
+const sanitized = (text) => String(text || "").replace(/access_token=[^&\s"]+/gi, "access_token=[redacted]").slice(0, 300);
+metaRoutes.post("/profiles/:profileId/test", async (req, res) => {
+  allow(req, "profiles");
+  const doc = await MetaWorkspace.findById(req.params.business);
+  assert(doc, "Profile not found.", 404);
+  const item = findProfile(doc, req.params.profileId);
+  const token = await profileToken(item._id);
+  assert(token, "Save a Conversions API token first.", 409);
+  let health;
+  try {
+    const url = new URL(`https://graph.facebook.com/${item.graphVersion || DEFAULT_GRAPH_VERSION}/${item.pixelId}`);
+    url.search = new URLSearchParams({ fields: "id,name" });
+    const response = await fetch(url, { headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(8000), redirect: "error" });
+    const payload = await response.json().catch(() => ({}));
+    health = response.ok && String(payload.id) === String(item.pixelId)
+      ? { status: "OK", checkedAt: new Date(), error: "" }
+      : { status: "ERROR", checkedAt: new Date(), error: sanitized(payload.error?.message || `HTTP ${response.status}`) };
+  } catch {
+    health = { status: "ERROR", checkedAt: new Date(), error: "Meta could not be reached." };
+  }
+  await MetaWorkspace.updateOne({ _id: doc._id, "profiles._id": item._id }, { $set: { "profiles.$.health": health } });
+  await audit(req.actor, "META_PROFILE_TESTED", "MetaWorkspace", item.id, doc._id, { status: health.status });
+  res.json(health);
+});
+// Sends one synthetic custom event with the profile's Test Event Code. Only
+// test-mode profiles; never a Purchase, never an order's data.
+metaRoutes.post("/profiles/:profileId/test-event", async (req, res) => {
+  allow(req, "events");
+  const doc = await MetaWorkspace.findById(req.params.business);
+  assert(doc, "Profile not found.", 404);
+  const item = findProfile(doc, req.params.profileId);
+  assert(item.mode === "TEST" && item.testEventCode, "Switch the profile to test mode with a Test Event Code first.", 409);
+  const token = await profileToken(item._id);
+  assert(token, "Save a Conversions API token first.", 409);
+  const now = Math.floor(Date.now() / 1000);
+  const result = await postEvents({
+    datasetId: item.pixelId,
+    token,
+    graphVersion: item.graphVersion,
+    testEventCode: item.testEventCode,
+    data: [{
+      event_name: "ERPConnectionTest",
+      event_time: now,
+      event_id: `logix-erp-test:${item.id}:${now}`,
+      action_source: "system_generated",
+      user_data: { external_id: ["logix-erp-connection-test"] },
+    }],
+  });
+  await audit(req.actor, "META_TEST_EVENT_SENT", "MetaWorkspace", item.id, doc._id, { ok: result.ok });
+  res.json({
+    transmitted: true,
+    accepted: result.ok && result.eventsReceived === 1,
+    eventsReceived: result.eventsReceived ?? null,
+    fbtraceId: result.fbtraceId || null,
+    error: result.ok ? null : result.error,
+    testEventCode: item.testEventCode,
+  });
+});
+
+// ---- Landing pages: intake secret ----
+metaRoutes.post("/pages/:pageId/secret", async (req, res) => {
+  allow(req, "pages");
+  const doc = await editable(req);
+  const page = doc.pages.id(id.parse(req.params.pageId));
+  assert(page, "Landing page not found.", 404);
+  const secret = await issueIntakeSecret(doc._id, page._id);
+  page.hasIntakeSecret = true;
+  page.secretRotatedAt = new Date();
+  await mongoose.connection.transaction(async (session) => {
+    await doc.save({ session });
+    await audit(req.actor, "LANDING_PAGE_SECRET_ROTATED", "MetaWorkspace", page.id, doc._id, {}, session);
+  });
+  // Shown once. Only the encrypted value is stored.
+  res.json({ ...view(doc), issued: { pageId: page.id, secret } });
+});
+
+// ---- Conversion rules ----
+metaRoutes.put("/pages/:pageId/rules", async (req, res) => {
+  allow(req, "rules");
+  const doc = await editable(req);
+  const page = doc.pages.id(id.parse(req.params.pageId));
+  assert(page, "Landing page not found.", 404);
+  const data = rules.parse(req.body.rules);
+  const problem = validateConversionRules(data);
+  assert(!problem, problem);
+  page.rules = data;
+  await save(req, res, doc, "META_RULES_SAVED", page.id);
+});
+
+// ---- Event monitor ----
+metaRoutes.get("/events", async (req, res) => {
+  const filter = { business: req.params.business };
+  const q = req.query;
+  if (q.state) filter.state = z.enum(["PENDING", "PROCESSING", "ACCEPTED", "FAILED", "SUPPRESSED"]).parse(q.state);
+  if (q.eventName) filter.eventName = z.string().max(50).parse(q.eventName);
+  if (q.landingPageId) filter.landingPageId = id.parse(q.landingPageId);
+  if (q.datasetId) filter.datasetId = assetId.parse(q.datasetId);
+  if (q.order) filter.orderNumber = { $regex: escapeRegex(z.string().max(40).parse(q.order)), $options: "i" };
+  const p = pagination(q);
+  const [items, total, counts] = await Promise.all([
+    MetaEvent.find(filter).select("-payload.user_data -lockToken").sort({ createdAt: -1 }).skip(p.skip).limit(p.limit).lean(),
+    MetaEvent.countDocuments(filter),
+    MetaEvent.aggregate([{ $match: { business: req.params.business } }, { $group: { _id: "$state", count: { $sum: 1 } } }]),
+  ]);
+  res.json({ items, total, page: p.page, limit: p.limit, counts: Object.fromEntries(counts.map((c) => [c._id, c.count])) });
+});
+metaRoutes.post("/events/:eventId/retry", async (req, res) => {
+  allow(req, "events");
+  const event = await MetaEvent.findOne({ _id: id.parse(req.params.eventId), business: req.params.business }).select("_id state").lean();
+  assert(event, "Event not found.", 404);
+  const retried = await retryEvent(event._id);
+  assert(retried, "Only failed events can be retried.", 409);
+  await audit(req.actor, "META_EVENT_RETRIED", "MetaEvent", event._id, req.params.business, {});
+  res.json({ state: retried.state });
+});
+
 export async function publicMetaConfig(req, res) {
   res.set("Cache-Control", "no-store");
   const pageId = id.parse(req.params.id);
   const doc = await MetaWorkspace.findOne({ "pages._id": pageId });
   const landing = doc?.pages.id(pageId);
-  const assigned = landing?.enabled && doc.profiles.id(landing.profileId);
+  const profile = landing?.enabled && doc.profiles.id(landing.profileId);
+  const assigned = profile && !profile.disabled && profile.browserEnabled !== false ? profile : null;
   res.json(
     assigned
       ? { pixelId: assigned.pixelId, url: landing.url, events: landing.events }

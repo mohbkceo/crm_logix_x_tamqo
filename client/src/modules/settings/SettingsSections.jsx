@@ -79,7 +79,9 @@ export function Integrations() {
           ["cloudinary", "Cloudinary"],
         ]
       : []),
-    ...(can(user, P.meta.manage) ? [["meta", "Meta & landing pages"]] : []),
+    ...([P.meta.manage, P.meta.view, P.meta.rules, P.meta.events, P.landingPages.manage].some((p) => can(user, p))
+      ? [["meta", "Meta Tracking"]]
+      : []),
   ];
   return (
     <SettingsTabs title="Integrations" options={options}>

@@ -100,7 +100,14 @@ export async function processOrderCreatedJob(
       skipReason: "ORDER_UNAVAILABLE",
     });
   if (!job.deliveries.length) {
-    const destinations = matchingDestinations(setting, order);
+    // Landing-page orders go to the page's confirmation group when one is
+    // configured, otherwise to the usual business-type destinations.
+    const routed = job.eventType === "AUTO_ORDER_RECEIVED" && job.destinationIds?.length;
+    const destinations = routed
+      ? (setting.destinations || []).filter(
+          (d) => d.enabled !== false && job.destinationIds.includes(String(d._id)),
+        )
+      : matchingDestinations(setting, order);
     if (!destinations.length)
       return finishJob(job, {
         status: "SKIPPED",

@@ -29,6 +29,7 @@ const MyWork = screen(workspace, "MyWork");
 const ActivityFeed = screen(workspace, "ActivityFeed");
 const Payments = screen(workspace, "Payments");
 const Orders = screen(orders, "Orders");
+const AutoOrders = screen(() => import("../../pages/AutoOrders"), "AutoOrders");
 const OrderDetails = screen(orders, "OrderDetails");
 const OrderForm = screen(() => import("../../pages/OrderForm"), "OrderForm");
 const Tracking = screen(tracking, "Tracking");
@@ -153,6 +154,10 @@ export function WorkspaceRoutes({ user, business, compact, onDensityChange }) {
           "/commercial/orders",
           <Orders key={business + location.search} />,
         )}
+      />
+      <Route
+        path="/commercial/orders-auto"
+        element={page("/commercial/orders-auto", <AutoOrders key={business} />)}
       />
       <Route
         path="/commercial/orders/new"

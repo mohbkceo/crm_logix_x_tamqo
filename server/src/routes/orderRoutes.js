@@ -94,6 +94,10 @@ router.use(async (req, _res, next) => {
           ...new Set((req.body.items || []).map((item) => item.business)),
         ]);
       assert(!order.deletedAt, "Deleted orders cannot be changed.", 409);
+      // An automated order on confirmation hold can be corrected (PATCH) but
+      // takes no operational action before telephone confirmation.
+      assert(!order.confirmationHold || req.method === "PATCH",
+        "This automated order awaits telephone confirmation in Orders (auto).", 409);
     }
   }
   next();

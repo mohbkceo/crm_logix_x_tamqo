@@ -1,13 +1,18 @@
 import { claimJob, releaseStaleWaiting } from "./notificationOutboxService.js";
 import { processOrderCreatedJob } from "./telegram/telegramOrderNotifier.js";
 import { runUpdateBatch } from "./telegram/telegramWebhook.js";
+import { runMetaBatch } from "../meta/metaEvents.js";
+import { runShopifyBatch } from "../shopify/shopifySync.js";
 
 const POLL_MS = Math.max(
   1000,
   Number(process.env.NOTIFICATION_WORKER_INTERVAL_MS) || 3000,
 );
 // Future events (ORDER_CONFIRMED, SHIPMENT_FAILED, ...) register a processor here.
-const PROCESSORS = { ORDER_CREATED: processOrderCreatedJob };
+const PROCESSORS = {
+  ORDER_CREATED: processOrderCreatedJob,
+  AUTO_ORDER_RECEIVED: processOrderCreatedJob,
+};
 
 export async function runNotificationBatch({
   limit = 10,
@@ -48,12 +53,20 @@ export function startNotificationWorker() {
     } catch {
       // Never log Telegram request objects: their URL contains the bot token.
       console.error("[TELEGRAM] Notification worker dependency unavailable.");
-    } finally {
-      busy = false;
-      const immediate = again;
-      again = false;
-      schedule(immediate ? 0 : POLL_MS);
     }
+    // Integrations are independent: a Meta or Shopify outage never blocks
+    // Telegram or order processing, and the reverse.
+    for (const [name, batch] of [["META", runMetaBatch], ["SHOPIFY", runShopifyBatch]]) {
+      try {
+        await batch();
+      } catch {
+        console.error(`[${name}] Integration worker dependency unavailable.`);
+      }
+    }
+    busy = false;
+    const immediate = again;
+    again = false;
+    schedule(immediate ? 0 : POLL_MS);
   };
   running = tick();
   return {

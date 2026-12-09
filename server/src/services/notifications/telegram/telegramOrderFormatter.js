@@ -1,5 +1,6 @@
 import { config } from "../../../config.js";
 import { STAGE_LABELS } from "../../../../../shared/tracking.js";
+import { CONFIRMATION_LABELS } from "../../../../../shared/confirmation.js";
 
 export const STATUS_EMOJI = Object.freeze({
   NEW: "🟡",
@@ -49,7 +50,42 @@ export function orderUrl(order) {
   return /^https:\/\//i.test(base) ? `${base}/orders/${order._id}` : "";
 }
 
+const SHOPIFY_LABEL = {
+  SYNCED: "linked",
+  PENDING: "pending",
+  IN_PROGRESS: "in progress",
+  FAILED: "failed",
+  NOT_MAPPED: "not mapped",
+  NOT_CONFIGURED: "not configured",
+};
+
+// Automated landing-page order awaiting (or past) telephone confirmation.
+export function autoOrderSummary(order) {
+  const c = order.confirmation || {};
+  const items = (order.items || []).map(
+    (item) => `• ${escapeHtml(item.name)} × ${item.quantity}`,
+  );
+  return [
+    `<b>${order.confirmationHold ? "🛒 NEW AUTOMATED ORDER" : "✅ AUTOMATED ORDER"} · #${escapeHtml(order.orderNumber)}</b>`,
+    `🌐 ${escapeHtml(order.acquisition?.landingPageName || "Landing page")}`,
+    "",
+    `<b>☎️ ${escapeHtml(CONFIRMATION_LABELS[c.status] || c.status || "New")}</b>${c.attempts ? ` · ${c.attempts} contact attempt${c.attempts === 1 ? "" : "s"}` : ""}`,
+    ...(c.assignee?.name ? [`👤 Assigned: ${escapeHtml(c.assignee.name)}`] : []),
+    ...(order.confirmationHold ? [] : [`${statusLine(order.status)}`]),
+    "",
+    ...items,
+    `💰 ${escapeHtml(formatMoney(order.totalOrderValue))}`,
+    "",
+    `👤 ${escapeHtml(order.customer?.name || "—")}`,
+    `📞 <code>${escapeHtml(order.customer?.phoneA || "—")}</code>`,
+    `📍 ${escapeHtml(order.location?.commune || "—")}, ${escapeHtml(order.location?.wilayaName || "—")}`,
+    `🛍 Shopify: ${escapeHtml(order.shopify?.orderName || SHOPIFY_LABEL[order.shopify?.status] || "—")}`,
+  ].join("\n");
+}
+
 export function orderSummary(order, shipment, { title = "🆕 ORDER" } = {}) {
+  if (order.acquisition?.channel === "LANDING_PAGE" && order.confirmationHold)
+    return autoOrderSummary(order);
   const tracking = shipment?.tracking;
   const quantity = totalQuantity(order);
   return [

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Pencil, Plus, RefreshCw } from "lucide-react";
-import { api, useApi } from "../api";
+import { KeyRound, Pencil, Plus, RefreshCw, Send, ShieldCheck } from "lucide-react";
+import { api, date, human, params, useApi } from "../api";
 import {
   Badge,
   DataTable,
@@ -8,6 +8,7 @@ import {
   Field,
   Loading,
   Modal,
+  Pagination,
   Panel,
 } from "../components";
 import { useBusiness } from "../app/providers/BusinessContext";
@@ -17,14 +18,35 @@ const eventLabels = {
   InitiateCheckout: "Checkout started",
   Lead: "Order request submitted",
 };
-const emptyProfile = { name: "", accountId: "", pixelId: "" };
+const emptyProfile = {
+  name: "",
+  accountId: "",
+  pixelId: "",
+  graphVersion: "v27.0",
+  browserEnabled: true,
+  serverEnabled: false,
+  mode: "TEST",
+  testEventCode: "",
+  domains: [],
+  disabled: false,
+};
 const emptyPage = {
   name: "",
   url: "",
   profileId: null,
   events: ["PageView"],
   enabled: false,
+  intakeEnabled: false,
+  landingVersion: "",
+  sourceId: null,
+  products: [],
+  telegramDestinationIds: [],
+  shopifyEnabled: false,
 };
+// Only the editable fields are sent back; server-managed state is not.
+const PROFILE_FIELDS = Object.keys(emptyProfile);
+const PAGE_FIELDS = Object.keys(emptyPage);
+const pick = (value, keys) => Object.fromEntries(keys.map((k) => [k, value[k] ?? emptyPage[k] ?? emptyProfile[k]]));
 
 function AssetPicker({ path, label, selected, onSelect }) {
   const [cursor, setCursor] = useState("");
@@ -82,7 +104,9 @@ function AssetPicker({ path, label, selected, onSelect }) {
 }
 
 function Editor({ type, initial, data, base, onClose, onSaved }) {
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useState(() =>
+    type === "pages" ? { ...emptyPage, ...initial } : { ...emptyProfile, ...initial },
+  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [browse, setBrowse] = useState(
@@ -104,9 +128,15 @@ function Editor({ type, initial, data, base, onClose, onSaved }) {
     setBusy(true);
     setError("");
     try {
+      const body = pick(draft, type === "pages" ? PAGE_FIELDS : PROFILE_FIELDS);
+      if (type === "pages")
+        body.products = draft.products.map((m) => ({
+          ...m,
+          unitPrice: m.unitPrice === "" || m.unitPrice == null ? null : Number(m.unitPrice),
+        }));
       await api(base + "/" + type + "/" + (draft._id || "new"), {
         method: "PUT",
-        body: { ...draft, revision: data.revision },
+        body: { ...body, revision: data.revision },
       });
       onSaved();
     } catch (e) {
@@ -234,6 +264,7 @@ function Editor({ type, initial, data, base, onClose, onSaved }) {
                 />
                 Enable tracking after visitor consent
               </label>
+              <PageIntakeFields draft={draft} set={set} data={data} />
             </>
           ) : (
             <>
@@ -327,9 +358,8 @@ function Editor({ type, initial, data, base, onClose, onSaved }) {
                 </>
               ) : (
                 <>
-                  <Field label="Ad account ID">
+                  <Field label="Ad account ID" hint="Optional. Needed only for ROAS (ad spend) reporting.">
                     <input
-                      required
                       value={draft.accountId}
                       pattern="(act_)?[0-9]{1,32}"
                       onChange={(e) => {
@@ -352,6 +382,7 @@ function Editor({ type, initial, data, base, onClose, onSaved }) {
                   </Field>
                 </>
               )}
+              <ProfileServerFields draft={draft} set={set} />
               {linked.length > 0 && (
                 <p>Changes apply to {linked.join(", ")}.</p>
               )}
@@ -383,7 +414,7 @@ function Editor({ type, initial, data, base, onClose, onSaved }) {
               disabled={
                 busy ||
                 create ||
-                (!isPage && !(draft.accountId && draft.pixelId))
+                (!isPage && !draft.pixelId)
               }
             >
               Save {isPage ? "page" : "profile"}
@@ -395,11 +426,342 @@ function Editor({ type, initial, data, base, onClose, onSaved }) {
   );
 }
 
+function ProfileServerFields({ draft, set }) {
+  return (
+    <fieldset className="meta-fields">
+      <legend>Conversions API and browser tracking</legend>
+      <label className="checkbox-field">
+        <input type="checkbox" checked={draft.browserEnabled} onChange={(e) => set("browserEnabled", e.target.checked)} />
+        Browser Pixel on assigned landing pages (after consent)
+      </label>
+      <label className="checkbox-field">
+        <input type="checkbox" checked={draft.serverEnabled} onChange={(e) => set("serverEnabled", e.target.checked)} />
+        Server events through the Conversions API
+      </label>
+      <Field label="Mode" hint="Test mode adds the Test Event Code so events appear only under Test Events.">
+        <select value={draft.mode} onChange={(e) => set("mode", e.target.value)}>
+          <option value="TEST">Testing</option>
+          <option value="PRODUCTION">Production</option>
+        </select>
+      </Field>
+      <Field label="Meta Test Event Code">
+        <input value={draft.testEventCode} maxLength={40} placeholder="TEST12345" onChange={(e) => set("testEventCode", e.target.value.trim())} />
+      </Field>
+      <Field label="Graph API version">
+        <input value={draft.graphVersion} pattern="v[0-9]{2}\.0" onChange={(e) => set("graphVersion", e.target.value.trim())} />
+      </Field>
+      <Field label="Authorized domains" hint="Comma separated, e.g. nfc.logixdz.com">
+        <input
+          value={(draft.domains || []).join(", ")}
+          onChange={(e) => set("domains", e.target.value.split(",").map((v) => v.trim()).filter(Boolean))}
+        />
+      </Field>
+      <label className="checkbox-field">
+        <input type="checkbox" checked={draft.disabled} onChange={(e) => set("disabled", e.target.checked)} />
+        Disable this profile
+      </label>
+    </fieldset>
+  );
+}
+
+function PageIntakeFields({ draft, set, data }) {
+  const options = data.options || {};
+  const setMapping = (index, key, value) =>
+    set("products", draft.products.map((m, i) => (i === index ? { ...m, [key]: value } : m)));
+  return (
+    <fieldset className="meta-fields">
+      <legend>Order intake</legend>
+      <label className="checkbox-field">
+        <input type="checkbox" checked={draft.intakeEnabled} onChange={(e) => set("intakeEnabled", e.target.checked)} />
+        Receive orders from this page into Orders (auto)
+      </label>
+      <Field label="Landing page version">
+        <input value={draft.landingVersion} maxLength={50} placeholder="offer01" onChange={(e) => set("landingVersion", e.target.value)} />
+      </Field>
+      <Field label="Order source">
+        <select value={draft.sourceId || ""} onChange={(e) => set("sourceId", e.target.value || null)}>
+          <option value="">Default source</option>
+          {(options.sources || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+        </select>
+      </Field>
+      <div className="meta-mappings">
+        <strong>Product mappings</strong>
+        <small>Landing-page key (product:design) → ERP catalog item, ERP price and Shopify variant. Prices are always calculated by the ERP.</small>
+        {draft.products.map((m, i) => (
+          <div className="meta-mapping" key={i}>
+            <input aria-label="Landing-page product key" placeholder="plaque:standard" value={m.key} onChange={(e) => setMapping(i, "key", e.target.value)} />
+            <input aria-label="Label" placeholder="Plaque NFC · Standard" value={m.label || ""} onChange={(e) => setMapping(i, "label", e.target.value)} />
+            <select aria-label="ERP product" value={m.catalogItemId || ""} onChange={(e) => setMapping(i, "catalogItemId", e.target.value)} required>
+              <option value="">ERP product…</option>
+              {(options.products || []).map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
+            </select>
+            <input aria-label="ERP unit price" type="number" min="0" step="0.01" placeholder="Catalog price" value={m.unitPrice ?? ""} onChange={(e) => setMapping(i, "unitPrice", e.target.value)} />
+            <input aria-label="Shopify variant ID" inputMode="numeric" placeholder="Shopify variant ID" value={m.shopifyVariantId || ""} onChange={(e) => setMapping(i, "shopifyVariantId", e.target.value.trim())} />
+            <button type="button" onClick={() => set("products", draft.products.filter((_, j) => j !== i))}>Remove</button>
+          </div>
+        ))}
+        <button type="button" onClick={() => set("products", [...draft.products, { key: "", label: "", catalogItemId: "", unitPrice: "", shopifyVariantId: "" }])}>
+          <Plus size={14} /> Add product mapping
+        </button>
+      </div>
+      <label className="checkbox-field">
+        <input type="checkbox" checked={draft.shopifyEnabled} onChange={(e) => set("shopifyEnabled", e.target.checked)} />
+        Register each order in Shopify (COD, payment pending)
+        {!options.shopifyConfigured && <small> · Shopify credentials are not configured on the server</small>}
+      </label>
+      <fieldset>
+        <legend>Telegram confirmation group</legend>
+        {(options.telegramDestinations || []).length ? options.telegramDestinations.map((d) => (
+          <label className="checkbox-field" key={d._id}>
+            <input
+              type="checkbox"
+              checked={draft.telegramDestinationIds.includes(d._id)}
+              onChange={(e) => set("telegramDestinationIds", e.target.checked
+                ? [...draft.telegramDestinationIds, d._id]
+                : draft.telegramDestinationIds.filter((v) => v !== d._id))}
+            />
+            {d.name} {!d.enabled && <small>(disabled)</small>}
+          </label>
+        )) : <small>No Telegram destinations. Without a selection, business-type routing applies.</small>}
+      </fieldset>
+    </fieldset>
+  );
+}
+
+function SetupModal({ base, page, revision, onClose, onChanged }) {
+  const [issued, setIssued] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function rotate() {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api(`${base}/pages/${page._id}/secret`, { method: "POST", body: { revision } });
+      setIssued(result.issued.secret);
+      onChanged();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const origin = location.origin;
+  return (
+    <Modal title={"Connect " + page.name} onClose={onClose}>
+      <div className="modal-body meta-fields">
+        <p>Set these variables on the landing-page server and restart it. The page server signs every request; browsers never call the ERP intake API.</p>
+        {[
+          ["LOGIX_ERP_URL", origin],
+          ["LOGIX_ERP_PAGE_ID", page._id],
+        ].map(([name, value]) => (
+          <Field key={name} label={name}>
+            <input readOnly value={value} onFocus={(e) => e.target.select()} />
+          </Field>
+        ))}
+        <Field label="LOGIX_ERP_PAGE_SECRET" hint={issued ? "Shown once. Store it in the landing-page server environment now." : page.hasIntakeSecret ? `Issued ${date(page.secretRotatedAt, true)}. Rotating invalidates the previous secret immediately.` : "No secret issued yet."}>
+          <input readOnly value={issued || (page.hasIntakeSecret ? "•••••••• (hidden)" : "")} onFocus={(e) => e.target.select()} />
+        </Field>
+        <ErrorBox error={error} />
+        <div className="row-actions">
+          <button type="button" className="primary" disabled={busy || Boolean(issued)} onClick={rotate}>
+            <KeyRound size={14} /> {page.hasIntakeSecret ? "Rotate secret" : "Issue secret"}
+          </button>
+          <button type="button" onClick={onClose}>Close</button>
+        </div>
+        <small>Legacy browser-only connector: {origin}/api/public/meta/{page._id}</small>
+      </div>
+    </Modal>
+  );
+}
+
+function TokenModal({ base, profile, revision, onClose, onSaved }) {
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function save(value) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`${base}/profiles/${profile._id}/token`, { method: "PUT", body: { token: value, revision } });
+      onSaved(value ? "Conversions API token saved (encrypted)." : "Conversions API token removed.");
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title={"Conversions API token · " + profile.name} onClose={() => !busy && onClose()}>
+      <form className="modal-body meta-fields" onSubmit={(e) => { e.preventDefault(); save(token.trim()); }}>
+        <Field label="Access token" hint="Generated in Events Manager for this dataset. Stored encrypted on the server; it is never shown again.">
+          <input required type="password" autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} />
+        </Field>
+        <ErrorBox error={error} />
+        <div className="row-actions">
+          <button className="primary" disabled={busy || token.trim().length < 20}>{profile.hasCapiToken ? "Rotate token" : "Save token"}</button>
+          {profile.hasCapiToken && <button type="button" disabled={busy} onClick={() => save(null)}>Remove token</button>}
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function RulesPanel({ base, data, reload, setFeedback }) {
+  const [drafts, setDrafts] = useState({});
+  const [error, setError] = useState("");
+  const milestones = data.options?.milestones || {};
+  const rulesOf = (page) => drafts[page._id] || page.rules;
+  const toggle = (page, index, enabled) =>
+    setDrafts((d) => ({ ...d, [page._id]: rulesOf(page).map((r, i) => (i === index ? { ...r, enabled } : r)) }));
+  async function save(page) {
+    setError("");
+    try {
+      await api(`${base}/pages/${page._id}/rules`, { method: "PUT", body: { rules: rulesOf(page), revision: data.revision } });
+      setDrafts((d) => ({ ...d, [page._id]: undefined }));
+      setFeedback(`Conversion rules saved for ${page.name}. New orders use them; orders already received keep their rules.`);
+      reload();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+  return (
+    <Panel title="Conversion rules" subtitle="Which ERP milestone sends which server event. Purchase is only allowed on telephone confirmation. Changing rules here does not change the optimization event of a campaign in Ads Manager.">
+      <ErrorBox error={error} />
+      {!data.pages.length && <p className="detail-body">Add a landing page first.</p>}
+      {data.pages.map((page) => (
+        <div className="detail-body" key={page._id}>
+          <strong>{page.name}</strong>
+          <DataTable
+            rowKey="milestone"
+            rows={rulesOf(page).map((r, i) => ({ ...r, index: i }))}
+            columns={[
+              { key: "milestone", label: "ERP milestone", render: (r) => milestones[r.milestone]?.label || human(r.milestone) },
+              { key: "eventName", label: "Meta event", render: (r) => <code>{r.eventName}</code> },
+              { key: "source", label: "Action source", render: (r) => (r.eventName === "Purchase" ? "phone_call" : "system_generated") },
+              {
+                key: "enabled",
+                label: "Enabled",
+                render: (r) => (
+                  <input type="checkbox" aria-label={`Send ${r.eventName}`} disabled={!data.can?.rules} checked={r.enabled}
+                    onChange={(e) => toggle(page, r.index, e.target.checked)} />
+                ),
+              },
+            ]}
+          />
+          <p className="muted">Order submitted: no server event (browser Lead only, after consent). Contact attempts, cancellations and duplicates: never a Purchase.</p>
+          {data.can?.rules && drafts[page._id] && (
+            <div className="row-actions"><button className="primary" onClick={() => save(page)}>Save rules</button></div>
+          )}
+        </div>
+      ))}
+    </Panel>
+  );
+}
+
+const EVENT_STATES = ["PENDING", "PROCESSING", "ACCEPTED", "FAILED", "SUPPRESSED"];
+function EventMonitor({ base, data }) {
+  const [filters, setFilters] = useState({ state: "", eventName: "", landingPageId: "", order: "", datasetId: "", page: 1 });
+  const [error, setError] = useState("");
+  const [test, setTest] = useState(null);
+  const result = useApi(`${base}/events?${params(filters)}`);
+  const set = (key, value) => setFilters((f) => ({ ...f, [key]: value, page: key === "page" ? value : 1 }));
+  async function retry(id) {
+    setError("");
+    try {
+      await api(`${base}/events/${id}/retry`, { method: "POST" });
+      result.reload();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+  async function sendTest(profile) {
+    setError("");
+    setTest(null);
+    try {
+      setTest({ profile: profile.name, ...(await api(`${base}/profiles/${profile._id}/test-event`, { method: "POST" })) });
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+  const counts = result.data?.counts || {};
+  return (
+    <Panel title="Event monitor" subtitle="Generated → queued → transmitted → accepted by Meta. Acceptance does not mean an ad was credited: attribution is reported only in Ads Manager.">
+      <div className="detail-body meta-monitor-filters">
+        <select aria-label="Delivery status" value={filters.state} onChange={(e) => set("state", e.target.value)}>
+          <option value="">All states</option>
+          {EVENT_STATES.map((s) => <option key={s} value={s}>{human(s)} {counts[s] ? `(${counts[s]})` : ""}</option>)}
+        </select>
+        <select aria-label="Event" value={filters.eventName} onChange={(e) => set("eventName", e.target.value)}>
+          <option value="">All events</option>
+          {["Purchase", "OrderConfirmed", "OrderDelivered", "OrderReturned"].map((n) => <option key={n}>{n}</option>)}
+        </select>
+        <select aria-label="Landing page" value={filters.landingPageId} onChange={(e) => set("landingPageId", e.target.value)}>
+          <option value="">All landing pages</option>
+          {data.pages.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
+        </select>
+        <select aria-label="Dataset" value={filters.datasetId} onChange={(e) => set("datasetId", e.target.value)}>
+          <option value="">All datasets</option>
+          {[...new Set(data.profiles.map((p) => p.pixelId))].map((id) => <option key={id}>{id}</option>)}
+        </select>
+        <input aria-label="Order number" placeholder="Order" value={filters.order} onChange={(e) => set("order", e.target.value)} />
+        <button onClick={result.reload}><RefreshCw size={14} /> Refresh</button>
+      </div>
+      <ErrorBox error={error || result.error} />
+      {result.loading && !result.data ? <Loading /> : (
+        <DataTable
+          rows={result.data?.items || []}
+          empty="No conversion events yet. Purchase is generated only at telephone confirmation."
+          columns={[
+            { key: "eventName", label: "Event", render: (r) => <div><code>{r.eventName}</code><br /><small>{human(r.trigger)}</small></div> },
+            { key: "orderNumber", label: "Order", render: (r) => <div>{r.orderNumber}<br /><small>{r.landingPageName}</small></div> },
+            { key: "datasetId", label: "Dataset", render: (r) => r.datasetId || "—" },
+            { key: "origin", label: "Origin", render: (r) => (r.origin === "ERP_SERVER" ? "ERP · CAPI" : r.origin) },
+            { key: "occurredAt", label: "Event time", render: (r) => date(r.occurredAt, true) },
+            {
+              key: "state",
+              label: "Delivery",
+              render: (r) => (
+                <div>
+                  <Badge tone={r.state === "ACCEPTED" ? "delivered" : r.state === "FAILED" ? "cancelled" : undefined}>{human(r.state)}</Badge>
+                  {r.testEventCode && <small> · test</small>}
+                  <br />
+                  <small>{r.attempts ? `${r.attempts} attempt(s)` : "Not transmitted yet"}{r.suppressedReason ? ` · ${human(r.suppressedReason)}` : ""}</small>
+                </div>
+              ),
+            },
+            { key: "lastError", label: "Meta response", render: (r) => <small>{r.state === "ACCEPTED" ? `events_received ${r.response?.eventsReceived ?? "—"}${r.response?.fbtraceId ? ` · ${r.response.fbtraceId}` : ""}` : r.lastError || "—"}</small> },
+            { key: "actions", label: "", render: (r) => r.state === "FAILED" && data.can?.events ? <button onClick={() => retry(r._id)}>Retry</button> : null },
+          ]}
+        />
+      )}
+      {result.data?.total > result.data?.limit && (
+        <Pagination page={result.data.page} limit={result.data.limit} total={result.data.total} onChange={(p) => set("page", p)} />
+      )}
+      {data.can?.events && (
+        <div className="detail-body">
+          <strong>Meta Test Events</strong>
+          <p className="muted">Sends one synthetic <code>ERPConnectionTest</code> event with the profile’s Test Event Code. Never a Purchase, never customer data.</p>
+          <div className="row-actions">
+            {data.profiles.filter((p) => p.mode === "TEST" && p.testEventCode && p.hasCapiToken).map((p) => (
+              <button key={p._id} onClick={() => sendTest(p)}><Send size={14} /> Test {p.name}</button>
+            ))}
+          </div>
+          {test && (
+            <p role="status">
+              {test.profile}: transmitted · {test.accepted ? `accepted by Meta (events_received ${test.eventsReceived})` : `not accepted: ${test.error}`}. Check Events Manager → Test Events for code {test.testEventCode}.
+            </p>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 function BusinessSettings({ business }) {
   const base = "/settings/meta/" + business;
   const { data, loading, error, reload } = useApi(base, {
     keepPreviousData: false,
   });
+  const [area, setArea] = useState("sources");
   const [editor, setEditor] = useState(null);
   const [connection, setConnection] = useState(false);
   const [token, setToken] = useState("");
@@ -407,6 +769,7 @@ function BusinessSettings({ business }) {
   const [feedback, setFeedback] = useState("");
   const [failure, setFailure] = useState("");
   const [install, setInstall] = useState(null);
+  const [capi, setCapi] = useState(null);
   const edit = (type, initial) => {
     setEditor({ type, initial, data });
     setFeedback("");
@@ -431,6 +794,17 @@ function BusinessSettings({ business }) {
       setBusy(false);
     }
   }
+  async function testProfile(profile) {
+    setFeedback("");
+    setFailure("");
+    try {
+      const health = await api(`${base}/profiles/${profile._id}/test`, { method: "POST" });
+      setFeedback(health.status === "OK" ? `${profile.name}: dataset reachable with this token.` : `${profile.name}: ${health.error}`);
+      reload();
+    } catch (e) {
+      setFeedback(e.message);
+    }
+  }
   const closeConnection = () => {
     if (!busy) {
       setConnection(false);
@@ -448,111 +822,140 @@ function BusinessSettings({ business }) {
     );
   const profileName = (id) =>
     data.profiles.find((p) => p._id === id)?.name || "Unassigned";
+  const areas = [
+    ["sources", "Data sources"],
+    ["pages", "Landing pages"],
+    ["rules", "Conversion rules"],
+    ["events", "Event monitor"],
+  ];
   return (
     <div className="meta-fields">
+      <div className="tabs erp-tabs" role="group" aria-label="Meta tracking areas">
+        {areas.map(([key, label]) => (
+          <button key={key} type="button" className={area === key ? "active" : ""} aria-pressed={area === key} onClick={() => setArea(key)}>
+            {label}
+          </button>
+        ))}
+      </div>
       {feedback && <p role="status">{feedback}</p>}
-      <Panel
-        title="Meta asset access"
-        subtitle="Connect a token to browse ad accounts and create pixels, or register existing assets by ID."
-        action={
-          <button
-            onClick={() => {
-              setConnection(true);
-              setFailure("");
-            }}
+      {area === "sources" && (
+        <>
+          <Panel
+            title="Meta asset access"
+            subtitle="Marketing API token for browsing ad accounts, creating pixels and reading ad spend (ROAS). Separate from Conversions API tokens."
+            action={data.can?.profiles && (
+              <button onClick={() => { setConnection(true); setFailure(""); }}>
+                {data.hasCredential ? "Manage token" : "Connect Meta"}
+              </button>
+            )}
           >
-            {data.hasCredential ? "Manage token" : "Connect Meta"}
-          </button>
-        }
-      >
-        <div className="detail-body">
-          <Badge tone={data.hasCredential ? "delivered" : undefined}>
-            {data.hasCredential ? "Token saved" : "No token saved"}
-          </Badge>
-        </div>
-      </Panel>
-      <Panel
-        title="Tracking profiles"
-        subtitle="Each profile pairs an ad account with a web pixel or dataset."
-        action={
-          <button onClick={() => edit("profiles", emptyProfile)}>
-            <Plus size={15} />
-            Add profile
-          </button>
-        }
-      >
-        <DataTable
-          rows={data.profiles}
-          empty="No tracking profiles yet."
-          columns={[
-            { key: "name", label: "Profile" },
-            { key: "accountId", label: "Ad account ID" },
-            { key: "pixelId", label: "Pixel / dataset ID" },
-            {
-              key: "actions",
-              label: "",
-              render: (row) => (
-                <button onClick={() => edit("profiles", row)}>
-                  <Pencil size={14} />
-                  Edit
-                </button>
-              ),
-            },
-          ]}
-        />
-      </Panel>
-      <Panel
-        title="Landing pages"
-        subtitle="Choose a profile and the events each page sends after consent."
-        action={
-          <button onClick={() => edit("pages", emptyPage)}>
-            <Plus size={15} />
-            Add page
-          </button>
-        }
-      >
-        <DataTable
-          rows={data.pages}
-          empty="No landing pages linked."
-          columns={[
-            {
-              key: "name",
-              label: "Page",
-              render: (row) => (
-                <div>
-                  {row.name}
-                  <br />
-                  <small>{row.url}</small>
-                </div>
-              ),
-            },
-            {
-              key: "profileId",
-              label: "Profile",
-              render: (row) => profileName(row.profileId),
-            },
-            {
-              key: "enabled",
-              label: "Tracking",
-              render: (row) => (
-                <Badge tone={row.enabled ? "delivered" : undefined}>
-                  {row.enabled ? "Enabled" : "Paused"}
-                </Badge>
-              ),
-            },
-            {
-              key: "actions",
-              label: "",
-              render: (row) => (
-                <div className="row-actions">
-                  <button onClick={() => edit("pages", row)}>Edit</button>
-                  <button onClick={() => setInstall(row)}>Setup</button>
-                </div>
-              ),
-            },
-          ]}
-        />
-      </Panel>
+            <div className="detail-body">
+              <Badge tone={data.hasCredential ? "delivered" : undefined}>
+                {data.hasCredential ? "Token saved" : "No token saved"}
+              </Badge>
+            </div>
+          </Panel>
+          <Panel
+            title="Tracking profiles"
+            subtitle="One dataset per profile, with its Conversions API token, mode and domains. Credentials stay encrypted on the server."
+            action={data.can?.profiles && (
+              <button onClick={() => edit("profiles", emptyProfile)}>
+                <Plus size={15} />
+                Add profile
+              </button>
+            )}
+          >
+            <DataTable
+              rows={data.profiles}
+              empty="No tracking profiles yet."
+              columns={[
+                { key: "name", label: "Profile", render: (r) => <div>{r.name}<br /><small>{r.disabled ? "Disabled" : r.mode === "TEST" ? `Testing · ${r.testEventCode || "no test code"}` : "Production"}</small></div> },
+                { key: "pixelId", label: "Dataset / pixel", render: (r) => <div>{r.pixelId}<br /><small>{r.accountId ? `act_${r.accountId}` : "No ad account"} · {r.graphVersion}</small></div> },
+                { key: "tracking", label: "Tracking", render: (r) => <small>{r.browserEnabled ? "Browser" : "—"} · {r.serverEnabled ? "Server (CAPI)" : "No server"}</small> },
+                {
+                  key: "health",
+                  label: "Connection",
+                  render: (r) => (
+                    <div>
+                      <Badge tone={r.health?.status === "OK" ? "delivered" : r.health?.status === "ERROR" ? "cancelled" : undefined}>
+                        {r.hasCapiToken ? human(r.health?.status || "UNKNOWN") : "No CAPI token"}
+                      </Badge>
+                      {r.health?.error && <><br /><small>{r.health.error}</small></>}
+                    </div>
+                  ),
+                },
+                {
+                  key: "actions",
+                  label: "",
+                  render: (row) => data.can?.profiles && (
+                    <div className="row-actions">
+                      <button onClick={() => edit("profiles", row)}><Pencil size={14} /> Edit</button>
+                      <button onClick={() => setCapi(row)}><KeyRound size={14} /> Token</button>
+                      {row.hasCapiToken && <button onClick={() => testProfile(row)}><ShieldCheck size={14} /> Test</button>}
+                    </div>
+                  ),
+                },
+              ]}
+            />
+          </Panel>
+        </>
+      )}
+      {area === "pages" && (
+        <Panel
+          title="Landing pages"
+          subtitle="Connected pages: tracking profile, browser events, order intake, product mappings, Shopify and Telegram routing."
+          action={data.can?.pages && (
+            <button onClick={() => edit("pages", emptyPage)}>
+              <Plus size={15} />
+              Add page
+            </button>
+          )}
+        >
+          <DataTable
+            rows={data.pages}
+            empty="No landing pages linked."
+            columns={[
+              { key: "name", label: "Page", render: (row) => <div>{row.name}<br /><small>{row.url}</small></div> },
+              { key: "profileId", label: "Profile", render: (row) => profileName(row.profileId) },
+              {
+                key: "enabled",
+                label: "Status",
+                render: (row) => (
+                  <div>
+                    <Badge tone={row.intakeEnabled ? "delivered" : undefined}>{row.intakeEnabled ? "Intake on" : "Intake off"}</Badge>{" "}
+                    <Badge tone={row.enabled ? "delivered" : undefined}>{row.enabled ? "Pixel on" : "Pixel off"}</Badge>
+                    <br />
+                    <small>{(row.products || []).length} product(s) · Shopify {row.shopifyEnabled ? "on" : "off"}</small>
+                  </div>
+                ),
+              },
+              {
+                key: "health",
+                label: "Connection health",
+                render: (row) => (
+                  <small>
+                    {row.hasIntakeSecret ? "Secret issued" : "No secret"}
+                    <br />
+                    {row.health?.lastOrderAt ? `Last order ${date(row.health.lastOrderAt, true)}` : row.health?.lastConfigAt ? `Last seen ${date(row.health.lastConfigAt, true)}` : "Never connected"}
+                  </small>
+                ),
+              },
+              {
+                key: "actions",
+                label: "",
+                render: (row) => data.can?.pages && (
+                  <div className="row-actions">
+                    <button onClick={() => edit("pages", row)}>Edit</button>
+                    <button onClick={() => setInstall(row)}>Setup</button>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        </Panel>
+      )}
+      {area === "rules" && <RulesPanel base={base} data={data} reload={reload} setFeedback={setFeedback} />}
+      {area === "events" && <EventMonitor base={base} data={data} />}
       <div>
         <button onClick={reload}>
           <RefreshCw size={14} />
@@ -570,6 +973,10 @@ function BusinessSettings({ business }) {
             setFeedback("Settings saved.");
           }}
         />
+      )}
+      {capi && (
+        <TokenModal base={base} profile={capi} revision={data.revision} onClose={() => setCapi(null)}
+          onSaved={(message) => { setCapi(null); reload(); setFeedback(message); }} />
       )}
       {connection && (
         <Modal title="Meta asset access" onClose={closeConnection}>
@@ -611,27 +1018,7 @@ function BusinessSettings({ business }) {
         </Modal>
       )}
       {install && (
-        <Modal
-          title={"Connect " + install.name}
-          onClose={() => setInstall(null)}
-        >
-          <div className="modal-body">
-            <Field
-              label="LOGIX_META_CONFIG_URL"
-              hint="Set this variable on the landing-page server and restart it. Later profile and event changes apply on the next page load."
-            >
-              <input
-                readOnly
-                onFocus={(e) => e.target.select()}
-                value={location.origin + "/api/public/meta/" + install._id}
-              />
-            </Field>
-            <p>
-              The connector checks the published page address against{" "}
-              {install.url}.
-            </p>
-          </div>
-        </Modal>
+        <SetupModal base={base} page={install} revision={data.revision} onClose={() => setInstall(null)} onChanged={reload} />
       )}
     </div>
   );

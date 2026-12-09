@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { actorSchema } from "./security.js";
 import { trackingSchema, imageSchema } from './tracking.js';
+import { CONFIRMATION_STATUSES } from "../../../shared/confirmation.js";
 import {
   BUSINESS,
   BUSINESS_TYPES,
@@ -116,6 +117,115 @@ const historySchema = new Schema(
   },
   { _id: false },
 );
+// Acquisition data of an order received automatically from a connected landing
+// page. Attribution and hashed matching keys are kept only with marketing
+// consent; the tracking destination is frozen at intake so later profile
+// changes never reroute a pending order.
+const acquisitionSchema = new Schema(
+  {
+    channel: { type: String, enum: ["LANDING_PAGE"], required: true },
+    business: String,
+    landingPageId: Schema.Types.ObjectId,
+    landingPageName: String,
+    landingVersion: String,
+    intakeKey: String,
+    intakeFingerprint: String,
+    receivedAt: Date,
+    productKeys: [String],
+    consent: { type: Boolean, default: false },
+    attribution: {
+      utm_source: String,
+      utm_medium: String,
+      utm_campaign: String,
+      utm_content: String,
+      utm_term: String,
+      fbclid: String,
+      campaign_id: String,
+      adset_id: String,
+      ad_id: String,
+      eventSourceUrl: String,
+    },
+    // SHA-256 values only, plus the identifiers Meta requires unhashed.
+    matching: {
+      ph: String,
+      fn: String,
+      ln: String,
+      country: String,
+      clientIp: String,
+      userAgent: String,
+      fbp: String,
+      fbc: String,
+    },
+    matchingExpiresAt: Date,
+    tracking: {
+      profileId: Schema.Types.ObjectId,
+      profileName: String,
+      datasetId: String,
+      rules: [{ _id: false, milestone: String, eventName: String, enabled: Boolean }],
+    },
+    telegramDestinationIds: [String],
+  },
+  { _id: false },
+);
+const confirmationEntrySchema = new Schema(
+  {
+    status: { type: String, enum: CONFIRMATION_STATUSES },
+    at: { type: Date, default: Date.now },
+    actor: actorSchema,
+    via: { type: String, enum: ["CRM", "TELEGRAM", "SYSTEM"], default: "CRM" },
+    note: { type: String, maxlength: 1000 },
+    callbackAt: Date,
+  },
+  { _id: false },
+);
+const confirmationSchema = new Schema(
+  {
+    status: { type: String, enum: CONFIRMATION_STATUSES, default: "NEW" },
+    attempts: { type: Number, default: 0 },
+    lastContactAt: Date,
+    callbackAt: Date,
+    assignee: actorSchema,
+    assignedAt: Date,
+    // Telephone confirmation evidence. Never inferred from Order.status.
+    method: { type: String, enum: ["PHONE"] },
+    confirmedAt: Date,
+    confirmedBy: actorSchema,
+    confirmedVia: String,
+    note: { type: String, maxlength: 1000 },
+    verifiedValue: Number,
+    currency: String,
+    closedAt: Date,
+    duplicateOf: { type: Schema.Types.ObjectId, ref: "Order" },
+    duplicateOfNumber: String,
+    history: [confirmationEntrySchema],
+  },
+  { _id: false },
+);
+// Shopify COD order linked to the canonical ERP order. Created exactly once
+// by the Shopify sync worker; Shopify stays authoritative for its own record.
+const shopifySchema = new Schema(
+  {
+    status: {
+      type: String,
+      enum: ["NOT_CONFIGURED", "NOT_MAPPED", "PENDING", "IN_PROGRESS", "SYNCED", "FAILED"],
+    },
+    attempts: { type: Number, default: 0 },
+    nextAttemptAt: Date,
+    lockUntil: Date,
+    lockToken: String,
+    draftOrderId: String,
+    orderId: String,
+    orderName: String,
+    financialStatus: String,
+    cancelledAt: Date,
+    totalPrice: Number,
+    currency: String,
+    variantIds: [String],
+    lastSyncedAt: Date,
+    lastError: { type: String, maxlength: 500 },
+  },
+  { _id: false },
+);
 export const Order = create(
   "Order",
   {
@@ -171,6 +281,13 @@ export const Order = create(
       amountCollected: { type: Number, default: 0, min: 0 },
     },
     tamqoActivatedAt: Date,
+    acquisition: { type: acquisitionSchema, default: undefined },
+    confirmation: { type: confirmationSchema, default: undefined },
+    shopify: { type: shopifySchema, default: undefined },
+    // True while an automatically received order awaits telephone
+    // confirmation. Held orders stay out of the operational Orders section,
+    // production, courier synchronization and sales statistics.
+    confirmationHold: Boolean,
     status: { type: String, enum: STATUSES, default: "NEW" },
     statusHistory: [historySchema],
     originalData: { type: Schema.Types.Mixed, immutable: true },
@@ -209,6 +326,11 @@ export const Order = create(
     [{ "items.catalogItemId": 1 }, {}],
     [{ importBatchId: 1 }, { sparse: true }],
     [{ importFingerprint: 1 }, { unique: true, sparse: true }],
+    [{ "acquisition.intakeKey": 1 }, { unique: true, partialFilterExpression: { "acquisition.intakeKey": { $type: "string" } } }],
+    [{ "acquisition.channel": 1, createdAt: -1 }, { partialFilterExpression: { "acquisition.channel": { $exists: true } } }],
+    [{ "confirmation.status": 1, createdAt: -1 }, { sparse: true }],
+    [{ "shopify.status": 1, "shopify.nextAttemptAt": 1 }, { sparse: true }],
+    [{ "shopify.orderId": 1 }, { sparse: true }],
   ],
 );
 export const OrderEvent = create(
@@ -227,6 +349,8 @@ export const OrderEvent = create(
         "IMPORT",
         "DELETED",
         "REFUND",
+        "CONFIRMATION",
+        "INTEGRATION",
       ],
       required: true,
     },

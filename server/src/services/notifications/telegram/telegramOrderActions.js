@@ -19,6 +19,12 @@ import {
 import { supportsReadiness } from "../../delivery/deliveryProviderFactory.js";
 import { AppError } from "../../../errors.js";
 import { cb, orderSummary, summaryKeyboard } from "./telegramOrderFormatter.js";
+import { PENDING_CONFIRMATION } from "../../../../../shared/confirmation.js";
+import {
+  closeUnconfirmed,
+  confirmByPhone,
+  recordContactOutcome,
+} from "../../autoOrderService.js";
 import { loadCreatorContact } from "./telegramOrderCreator.js";
 
 // Every Telegram action maps onto an existing CRM workflow. Statuses with
@@ -33,7 +39,31 @@ export const ACTIONS = {
   G1: { label: "🏭 Move to Production", stage: "AT_PRODUCTION" },
   G0: { label: "↩️ Back to Preparing stage", stage: "PREPARING" },
   GR: { label: "🟣 Ready to Ship", stage: "READY_TO_SHIP" },
+  // Automated orders awaiting telephone confirmation (Orders (auto)).
+  AC: { label: "✅ Confirmed by phone…", prompt: true },
+  AY: { label: "✅ Yes, I called and the customer confirmed", auto: "CONFIRMED" },
+  AN: { label: "📵 No answer", auto: "NO_ANSWER" },
+  AB: { label: "🔁 Callback requested", auto: "CALLBACK" },
+  AX: { label: "🔴 Cancel order…", prompt: true },
+  AZ: { label: "🔴 Yes, cancel this order", auto: "CANCELLED" },
 };
+export const AUTO_PROMPTS = {
+  AC: { text: "<b>Did you reach the customer by phone, and did the customer confirm this order?</b>", yes: "AY", no: "« Not yet" },
+  AX: { text: "<b>Cancel this order before confirmation?</b> No Purchase will be sent.", yes: "AZ", no: "« Keep order" },
+};
+export const autoPromptKeyboard = (order, code) => [
+  [{ text: ACTIONS[AUTO_PROMPTS[code].yes].label, callback_data: cb.action(order, AUTO_PROMPTS[code].yes) }],
+  [{ text: AUTO_PROMPTS[code].no, callback_data: cb.statusMenu(order) }],
+];
+
+function autoActions(user, order) {
+  if (!PENDING_CONFIRMATION.includes(order.confirmation?.status)) return [];
+  const codes = [];
+  if (can(user, P.autoOrders.confirm)) codes.push("AC");
+  if (can(user, P.autoOrders.outcome)) codes.push("AN", "AB");
+  if (can(user, P.autoOrders.confirm)) codes.push("AX");
+  return codes;
+}
 const STAGE_CODE = {
   AT_PRODUCTION: "G1",
   PREPARING: "G0",
@@ -71,6 +101,7 @@ export async function availableActions(user, order, shipment) {
   if (!user || order.deletedAt) return [];
   if (!orderBusinesses(order).every((b) => hasBusinessAccess(user, b)))
     return [];
+  if (order.confirmationHold) return autoActions(user, order);
   const codes = [];
   if (
     can(user, P.orders.confirm) &&
@@ -144,7 +175,11 @@ export async function executeAction(user, orderId, revision, code) {
   const permitted =
     code === "Y"
       ? allowed.includes("X")
-      : code !== "X" && allowed.includes(code);
+      : code === "AY"
+        ? allowed.includes("AC")
+        : code === "AZ"
+          ? allowed.includes("AX")
+          : !["X", "AC", "AX"].includes(code) && allowed.includes(code);
   if (!permitted)
     throw new AppError(
       "This action is not available for you on this order.",
@@ -154,7 +189,13 @@ export async function executeAction(user, orderId, revision, code) {
   const action = ACTIONS[code];
   const who = actor(user);
   const from = order.status;
-  if (action.status) await transition(order._id, action.status, who);
+  if (action.auto === "CONFIRMED")
+    await confirmByPhone(user, order._id, { attested: true, revision }, "TELEGRAM");
+  else if (action.auto === "CANCELLED")
+    await closeUnconfirmed(user, order._id, { status: "CANCELLED", revision }, "TELEGRAM");
+  else if (action.auto)
+    await recordContactOutcome(user, order._id, { status: action.auto, revision }, "TELEGRAM");
+  else if (action.status) await transition(order._id, action.status, who);
   else if (action.cancel)
     await cancelOrder(order._id, who, { providerCancellationConfirmed: false });
   else if (action.stage)
@@ -170,6 +211,7 @@ export async function executeAction(user, orderId, revision, code) {
     order.businessType,
     {
       action:
+        action.auto ||
         action.status ||
         (action.cancel ? "CANCELLED" : `STAGE_${action.stage}`),
       fromStatus: from,

@@ -26,7 +26,8 @@ import { ensureReturnExpense, reverseReturnExpense } from "./delivery/deliveryFi
 import { providerFor } from "./delivery/deliveryProviderFactory.js";
 import { abexOrderSnapshot } from "./delivery/abexMapper.js";
 import { mapOrderToPackage, sanitizeProviderData } from "./delivery/deliveryMapper.js";
-import { enqueueOrderCreated } from "./notifications/notificationOutboxService.js";
+import { enqueueOrderCreated, enqueueAutoOrderReceived } from "./notifications/notificationOutboxService.js";
+import { enqueueMilestone } from "./meta/metaEvents.js";
 export const transaction = (fn) => mongoose.connection.transaction(fn);
 export async function allocateOrderNumber() {
   // Allocate outside order transactions so rolled-back numbers are never reused.
@@ -163,15 +164,31 @@ export async function materialize(input, session, existing, { persistCustomer = 
     ...calculateFinancials(items, deliveryCharged, p.payment),
   };
 }
-export async function createOrder(input, actor = "admin", { notify = false, expectedImages = 0 } = {}) {
+// The production stage is initialized for LOGIX product orders. Shared by
+// manual creation and by telephone confirmation of an automated order.
+export const productionTracking = (items) =>
+  items.some((i) => i.business === "LOGIX" && i.type === "PRODUCT")
+    ? { stage: "PREPARING", stageEnteredAt: new Date(), initializedAt: new Date() }
+    : undefined;
+// `intake` (landing-page orders only) adds acquisition, confirmation and
+// Shopify data and places the order on confirmation hold: no production
+// stage, no courier parcel, no operational visibility until confirmed by phone.
+export async function createOrder(input, actor = "admin", { notify = false, expectedImages = 0, intake = null } = {}) {
   const orderNumber = await allocateOrderNumber();
   return transaction(async (session) => {
     const data = await materialize(input, session);
+    if (intake) intake.validate?.(data);
     const [order] = await Order.create(
       [
         {
           ...data,
-          ...(data.items.some(i => i.business === 'LOGIX' && i.type === 'PRODUCT') ? {
+          ...(intake ? {
+            acquisition: intake.acquisition,
+            confirmation: { status: "NEW", attempts: 0, currency: "DZD",
+              history: [{ status: "NEW", at: new Date(), actor, via: "SYSTEM" }] },
+            shopify: intake.shopify,
+            confirmationHold: true,
+          } : data.items.some(i => i.business === 'LOGIX' && i.type === 'PRODUCT') ? {
             tracking: { stage: 'PREPARING', stageEnteredAt: new Date(), initializedAt: new Date() },
           } : {}),
           orderNumber,
@@ -188,10 +205,11 @@ export async function createOrder(input, actor = "admin", { notify = false, expe
         {
           orderId: order._id,
           kind: "CREATED",
-          type: "ORDER_CREATED",
+          type: intake ? "AUTO_ORDER_RECEIVED" : "ORDER_CREATED",
           actor,
           toStatus: "NEW",
-          message: "Order created",
+          source: intake ? "LANDING_PAGE" : "INTERNAL",
+          message: intake ? `Order received from ${intake.acquisition.landingPageName}` : "Order created",
         },
       ],
       { session },
@@ -208,6 +226,7 @@ export async function createOrder(input, actor = "admin", { notify = false, expe
     // Manual CRM creation only (imports never pass notify). Committed atomically
     // with the order; delivery happens later in the notification worker.
     if (notify) await enqueueOrderCreated(order, session, { expectedImages });
+    if (intake) await enqueueAutoOrderReceived(order, session);
     return order;
   });
 }
@@ -549,12 +568,16 @@ export async function refundOrder(id, input, actor = "admin") {
     return order;
   });
 }
-export async function transition(id, to, actor = "admin", sessionOverride) {
+export async function transition(id, to, actor = "admin", sessionOverride, { confirmation = false } = {}) {
   const run = async (session) => {
     const order = await Order.findById(id).session(session);
     assert(order, "Order not found", 404);
     assert(!order.deletedAt, "Deleted orders cannot change status.", 409);
     if (order.status === to) return order;
+    // The generic CONFIRMED status never stands in for telephone
+    // confirmation: held orders change only through Orders (auto).
+    assert(!order.confirmationHold || confirmation,
+      "This automated order awaits telephone confirmation. Use Orders (auto).", 409);
     assert(
       actor === "courier"
         ? canProviderTransition(order.status, to)
@@ -586,6 +609,10 @@ export async function transition(id, to, actor = "admin", sessionOverride) {
         await reverseReturnExpense(order, { session, actor, source: "INTERNAL" });
       }
     }
+    // Delivery and return are independent conversion milestones; they never
+    // produce another Purchase.
+    if (to === "DELIVERED" || to === "RETURNED")
+      await enqueueMilestone(order, to, new Date(), session);
     await OrderEvent.create(
       [
         {

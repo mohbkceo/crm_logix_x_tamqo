@@ -39,17 +39,29 @@ export function requireAnyBusiness(user, businesses) {
 export const orderBusinesses = (order) => [
   ...new Set(order.items.map((i) => i.business)),
 ];
-export function orderScope(user, own = false, includeDeleted = false) {
+function businessTypes(user) {
   const allowed =
     user.role === "SUPER_ADMIN" ? BUSINESSES : user.businessAccess;
   const types = allowed.map((b) => `${b}_ONLY`);
   if (BUSINESSES.every((b) => allowed.includes(b))) types.push("PARTNERSHIP");
+  return types;
+}
+// Operational order visibility (Orders, analytics, customers, workspace,
+// Telegram lists). Automated orders on confirmation hold are excluded until
+// they are confirmed by phone, so a lead is never counted as a sale.
+export function orderScope(user, own = false, includeDeleted = false) {
   return {
-    businessType: { $in: types },
+    businessType: { $in: businessTypes(user) },
+    confirmationHold: { $ne: true },
     ...(includeDeleted ? {} : { deletedAt: { $exists: false } }),
     ...(own ? { "createdBy.userId": user._id } : {}),
   };
 }
+// Business isolation only (Orders (auto) uses its own queue filters).
+export const BUSINESS_SCOPE = (user) => ({
+  businessType: { $in: businessTypes(user) },
+  deletedAt: { $exists: false },
+});
 export function requireOwnOrAll(
   user,
   resource,

@@ -15,6 +15,8 @@ import {
   StaleActionError,
   statusMenuKeyboard,
   ACTIONS,
+  AUTO_PROMPTS,
+  autoPromptKeyboard,
 } from "./telegramOrderActions.js";
 import { resolveTelegramUser } from "./telegramLinking.js";
 
@@ -22,7 +24,7 @@ const ID = "([a-f0-9]{24})";
 const PATTERNS = {
   menu: new RegExp(`^s:${ID}:(\\d{1,9})$`),
   back: new RegExp(`^b:${ID}:(\\d{1,9})$`),
-  action: new RegExp(`^t:${ID}:(\\d{1,9}):(C|P|X|Y|G0|G1|GR)$`),
+  action: new RegExp(`^t:${ID}:(\\d{1,9}):(C|P|X|Y|G0|G1|GR|AC|AY|AN|AB|AX|AZ)$`),
   page: /^p:([a-z]{2}):(\d{1,4})$/,
 };
 const NOT_LINKED =
@@ -110,6 +112,15 @@ export async function handleCallback(query, { client }) {
       );
       return answer();
     }
+    if (AUTO_PROMPTS[parsed.code]) {
+      if (!codes.includes(parsed.code))
+        return answer("This action is not available for you on this order.", true);
+      await edit(
+        orderSummary(order, shipment) + "\n\n" + AUTO_PROMPTS[parsed.code].text,
+        autoPromptKeyboard(order, parsed.code),
+      );
+      return answer();
+    }
     const updated = await executeAction(
       user,
       parsed.id,
@@ -129,7 +140,9 @@ export async function handleCallback(query, { client }) {
     });
     const label = ACTIONS[parsed.code].stage
       ? ACTIONS[parsed.code].label.replace(/^\S+\s/, "")
-      : humanStatus(updated.order.status);
+      : ACTIONS[parsed.code].auto
+        ? humanStatus(updated.order.confirmation?.status)
+        : humanStatus(updated.order.status);
     return answer(`✅ ${label} — saved by ${user.name}`.slice(0, 200));
   } catch (error) {
     if (error instanceof StaleActionError || error.name === "VersionError") {

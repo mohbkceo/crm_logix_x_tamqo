@@ -3,7 +3,7 @@ import { actorSchema } from "./security.js";
 import { BUSINESS_TYPES } from "../constants.js";
 const { Schema } = mongoose;
 
-export const NOTIFICATION_EVENTS = ["ORDER_CREATED"];
+export const NOTIFICATION_EVENTS = ["ORDER_CREATED", "AUTO_ORDER_RECEIVED"];
 const DAY = 86400000;
 
 const destinationSchema = new Schema(
@@ -50,6 +50,7 @@ export const TelegramSetting = mongoose.model(
       },
       events: {
         ORDER_CREATED: { type: Boolean, default: true },
+        AUTO_ORDER_RECEIVED: { type: Boolean, default: true },
       },
       destinations: { type: [destinationSchema], default: [] },
       updatedBy: actorSchema,
@@ -97,6 +98,8 @@ const outboxSchema = new Schema(
     },
     waitUntil: Date,
     expectedImages: { type: Number, default: 0, min: 0, max: 6 },
+    // Landing-page routing: explicit confirmation-team destinations.
+    destinationIds: [String],
     creationSettledAt: Date,
     attempts: { type: Number, default: 0 },
     nextAttemptAt: { type: Date, default: Date.now },

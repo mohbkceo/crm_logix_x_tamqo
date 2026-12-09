@@ -42,6 +42,35 @@ export async function enqueueOrderCreated(
   return job;
 }
 
+export const autoOrderKey = (orderId) => `AUTO_ORDER_RECEIVED:${orderId}`;
+
+// Automated landing-page order: committed with the order, released at once
+// (no courier step, no uploads) to the page's confirmation group. When the
+// order is later confirmed no second notification is created: the existing
+// message is refreshed in place.
+export async function enqueueAutoOrderReceived(order, session) {
+  const setting = await TelegramSetting.findById("telegram")
+    .select("enabled events")
+    .session(session)
+    .lean();
+  if (!setting?.enabled || setting.events?.AUTO_ORDER_RECEIVED === false) return null;
+  const [job] = await NotificationOutbox.create(
+    [
+      {
+        eventKey: autoOrderKey(order._id),
+        eventType: "AUTO_ORDER_RECEIVED",
+        orderId: order._id,
+        orderNumber: order.orderNumber,
+        status: "PENDING",
+        nextAttemptAt: new Date(),
+        destinationIds: order.acquisition?.telegramDestinationIds || [],
+      },
+    ],
+    { session },
+  );
+  return job;
+}
+
 // Called after courier synchronization in the creation request. Never throws:
 // a notification problem must not affect the committed order response.
 export async function releaseOrderCreated(orderId) {

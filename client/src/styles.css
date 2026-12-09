@@ -3904,3 +3904,28 @@ fieldset.meta-fields {
   margin: 0;
   padding: 0;
 }
+.meta-fields legend {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+.meta-mappings {
+  display: grid;
+  gap: 0.5rem;
+}
+.meta-mapping {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(8rem, 1.2fr) minmax(9rem, 1.2fr) 7rem minmax(8rem, 1fr) auto;
+  gap: 0.5rem;
+  align-items: center;
+}
+.meta-monitor-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+@media (max-width: 760px) {
+  .meta-mapping {
+    grid-template-columns: 1fr 1fr;
+  }
+}

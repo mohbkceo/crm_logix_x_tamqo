@@ -30,6 +30,8 @@ import { telegramRoutes } from "./routes/telegramRoutes.js";
 import { customerRoutes } from './routes/customerRoutes.js';
 import { workspaceRoutes } from "./routes/workspaceRoutes.js";
 import { metaRoutes, publicMetaConfig } from "./routes/metaRoutes.js";
+import { intakeRoutes, shopifyWebhookRoutes } from "./routes/intakeRoutes.js";
+import { autoOrderRoutes } from "./routes/autoOrderRoutes.js";
 import { createTelegramWebhookRouter, webhookHooks } from "./services/notifications/telegram/telegramWebhook.js";
 import { P, can, requirePermission } from "./authorization.js";
 import { deliveryService } from "./services/delivery/deliveryService.js";
@@ -57,6 +59,10 @@ app.use("/api/webhooks/delivery/abex", abexWebhookRoutes);
 // Telegram server-to-server updates: verified by the webhook secret header,
 // never by CRM sessions/CORS, and never treated as an authenticated user.
 app.use("/api/webhooks/telegram", createTelegramWebhookRouter({ onAccepted: () => webhookHooks.wake() }));
+// Landing-page servers (HMAC-signed) and Shopify (HMAC-signed raw body).
+// Neither is a browser or a CRM session; both precede CORS and JSON parsing.
+app.use("/api/intake/v1", intakeRoutes);
+app.use("/api/webhooks/shopify", shopifyWebhookRoutes);
 app.use(cors({ origin: config.clientUrl, credentials: true }));
 app.use(express.json({ limit: "150kb" }), cookieParser());
 app.use(
@@ -97,6 +103,7 @@ app.get("/api/employees", employeeOptions);
 app.use("/api/config", configRoutes);
 app.use("/api/settings/telegram", telegramRoutes);
 app.use("/api/orders", orderRoutes);
+app.use("/api/auto-orders", autoOrderRoutes);
 app.use('/api/tracking', trackingRoutes);
 app.use('/api/order-media', mediaRoutes);
 app.use('/api/issue-media', issueMediaRouter);
