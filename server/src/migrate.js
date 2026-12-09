@@ -12,6 +12,8 @@ import {
   ImportBatch,
   ImportMapping,
 } from "./models/index.js";
+import { MetaEvent, MetaSecret, ShopifyWebhookDelivery } from "./models/meta.js";
+import { ensureBuiltinPages } from "./services/landing/builtinPages.js";
 import { abexCapabilities } from "./services/delivery/deliveryProviderFactory.js";
 import { migrateTracking } from "./services/trackingMigration.js";
 export async function bootstrap() {
@@ -56,6 +58,10 @@ export async function migrate() {
     Expense.init(),
     ImportBatch.init(),
     ImportMapping.init(),
+    // Orders (auto): Meta event outbox, intake secrets, Shopify webhook dedup.
+    MetaEvent.init(),
+    MetaSecret.init(),
+    ShopifyWebhookDelivery.init(),
   ]);
   const agency = await DeliveryAgency.findOneAndUpdate(
     { code: "ABEX" },
@@ -128,6 +134,8 @@ export async function migrate() {
   );
   await bootstrap();
   await migrateTracking();
+  // Built-in landing pages (landing-pages/<key>) are registered once.
+  await ensureBuiltinPages();
 }
 
 export async function cutoverAbexAgency() {

@@ -64,9 +64,22 @@ export async function authenticateIntake(req) {
   return found;
 }
 
-function trackingProfile(workspace, page) {
+export function trackingProfile(workspace, page) {
   const profile = workspace.profiles.find((p) => String(p._id) === String(page.profileId));
   return profile && !profile.disabled ? profile : null;
+}
+
+// The dataset an order reports to. A verified session assignment (issued when
+// the visitor opened the page) wins over the page's current profile, so a
+// profile switch never moves an open checkout to another dataset. It is used
+// only while that profile still exists, is enabled and still points to the
+// same dataset; otherwise the page's current profile applies.
+export function orderTrackingProfile(workspace, page, pinned) {
+  if (pinned) {
+    const profile = workspace.profiles.find((p) => String(p._id) === String(pinned.profileId));
+    if (profile && !profile.disabled && String(profile.pixelId) === String(pinned.datasetId)) return profile;
+  }
+  return trackingProfile(workspace, page);
 }
 
 // Public configuration for the page server: only what a browser may see.
@@ -75,7 +88,7 @@ export function publicIntakeConfig({ workspace, page }) {
   return {
     page: { id: String(page._id), name: page.name, url: page.url, landingVersion: page.landingVersion || null },
     pixel: page.enabled && profile?.browserEnabled && /^\d+$/.test(profile.pixelId || "")
-      ? { pixelId: profile.pixelId, events: (page.events || []).filter((e) => ["PageView", "InitiateCheckout", "Lead"].includes(e)), consentRequired: true }
+      ? { pixelId: profile.pixelId, events: (page.events || []).filter((e) => ["PageView", "ViewContent", "InitiateCheckout", "Lead"].includes(e)), consentRequired: true }
       : null,
     products: (page.products || []).map(({ key, label }) => ({ key, label })),
   };
@@ -110,7 +123,7 @@ export const intakeBody = z.object({
 const fieldError = (errors) => Object.assign(new AppError("Invalid order request.", 422, "INTAKE_INVALID"), { errors });
 
 // Creates (or returns) the canonical ERP order for one landing-page request.
-export async function createIntakeOrder({ workspace, page }, rawBody, idempotencyKey) {
+export async function createIntakeOrder({ workspace, page }, rawBody, idempotencyKey, { pinned } = {}) {
   assert(/^[a-f\d-]{36}$/i.test(idempotencyKey || ""), "Idempotency-Key must be a UUID.", 400);
   let body;
   try {
@@ -171,7 +184,7 @@ export async function createIntakeOrder({ workspace, page }, rawBody, idempotenc
     body.notes,
     !deliveryKnown && "Delivery fee to confirm with the customer.",
   ].filter(Boolean).join("\n");
-  const profile = trackingProfile(workspace, page);
+  const profile = orderTrackingProfile(workspace, page, pinned);
   const matching = matchingFromIntake({
     consent: body.consent, phone, name: body.customer.name, client: body.client,
     fbp: body.attribution.fbp, fbc: body.attribution.fbc,

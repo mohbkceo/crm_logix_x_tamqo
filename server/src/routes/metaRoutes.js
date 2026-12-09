@@ -10,14 +10,15 @@ import { OrderSource } from "../models/index.js";
 import { catalogModelFor } from "../services/catalogService.js";
 import { issueIntakeSecret } from "../services/intake/intakeService.js";
 import { shopifyConfigured } from "../services/shopify/shopifySync.js";
-import { postEvents, profileToken, retryEvent, DEFAULT_GRAPH_VERSION } from "../services/meta/metaEvents.js";
+import { postEvents, profileToken, retryEvent, recordCapiHealth, DEFAULT_GRAPH_VERSION } from "../services/meta/metaEvents.js";
+import { BUILTIN_PAGES, publishedUrl } from "../services/landing/builtinPages.js";
 import { escapeRegex, pagination } from "../services/filters.js";
 import { DEFAULT_CONVERSION_RULES, CONVERSION_MILESTONES, validateConversionRules } from "../../../shared/confirmation.js";
 import {
   encryptCredentials,
   decryptCredentials,
 } from "../services/delivery/credentials.js";
-import { metaRequest } from "../services/metaGraph.js";
+import { metaRequest, graphGet, permissionHint } from "../services/metaGraph.js";
 
 const id = z.string().regex(/^[0-9a-f]{24}$/);
 const assetId = z
@@ -79,8 +80,8 @@ const page = z
     enabled: z.boolean(),
     profileId: id.nullable(),
     events: z
-      .array(z.enum(["PageView", "InitiateCheckout", "Lead"]))
-      .max(3)
+      .array(z.enum(["PageView", "ViewContent", "InitiateCheckout", "Lead"]))
+      .max(4)
       .transform((values) => [...new Set(values)]),
     intakeEnabled: z.boolean().optional().default(false),
     landingVersion: z.string().trim().max(50).optional().default(""),
@@ -124,11 +125,56 @@ function view(doc, extra = {}) {
     ...extra,
   };
 }
+// Separate health per channel: a working Conversions API must never look
+// broken because the Marketing API (ROAS, discovery) is not authorized.
+async function diagnostics(doc) {
+  const profiles = doc?.profiles || [];
+  if (!profiles.length) return {};
+  const [accepted, failed] = await Promise.all(["ACCEPTED", "FAILED"].map((state) =>
+    MetaEvent.aggregate([
+      { $match: { business: doc._id, state } },
+      { $sort: { updatedAt: -1 } },
+      { $group: { _id: "$profileId", at: { $first: "$updatedAt" }, error: { $first: "$lastError" }, count: { $sum: 1 } } },
+    ])));
+  const by = (rows) => Object.fromEntries(rows.map((r) => [String(r._id), r]));
+  const ok = by(accepted), ko = by(failed);
+  const checks = doc.marketingHealth?.checks || [];
+  const check = (key) => checks.find((c) => c.key === key);
+  const result = {};
+  for (const p of profiles) {
+    const id = String(p._id);
+    const pages = (doc.pages || []).filter((pg) => String(pg.profileId) === id);
+    const health = p.health || {};
+    const capi = !p.serverEnabled ? { status: "OFF", detail: "Server events are disabled." }
+      : !p.hasCapiToken ? { status: "ERROR", detail: "No Conversions API token." }
+      : health.status === "OK" ? { status: "OK", detail: health.method === "TEST_EVENT" ? "Test event accepted by Meta." : "Last event accepted by Meta." }
+      : health.status === "ERROR" ? { status: "ERROR", detail: health.error, code: health.code, fbtraceId: health.fbtraceId }
+      : { status: "UNVERIFIED", detail: "No event delivered yet. Send a test event to verify." };
+    const account = p.accountId && check(`account:${p.accountId}`);
+    const insights = p.accountId && check(`insights:${p.accountId}`);
+    result[id] = {
+      dataset: /^\d+$/.test(p.pixelId || "") && !p.disabled ? { status: "OK", detail: `Dataset ${p.pixelId}` } : { status: "OFF", detail: p.disabled ? "Profile disabled." : "No dataset ID." },
+      browser: !p.browserEnabled || p.disabled ? { status: "OFF", detail: "Browser Pixel disabled for this profile." }
+        : pages.some((pg) => pg.enabled) ? { status: "OK", detail: `Active on ${pages.filter((pg) => pg.enabled).map((pg) => pg.name).join(", ")}` }
+        : { status: "IDLE", detail: "Not active on any landing page." },
+      capi: { ...capi, checkedAt: health.checkedAt, lastAcceptedAt: ok[id]?.at, accepted: ok[id]?.count || 0, failed: ko[id]?.count || 0, lastFailure: ko[id]?.error },
+      marketing: !doc.hasCredential ? { status: "NOT_CONNECTED", detail: "No Marketing API token saved. Discovery and ROAS are unavailable; conversion tracking is not affected." }
+        : !p.accountId ? { status: "OFF", detail: "No ad account on this profile." }
+        : account ? { status: account.status, detail: account.error ? `${account.error}${account.hint ? `. ${account.hint}` : ""}` : "Ad account readable.", checkedAt: doc.marketingHealth.checkedAt }
+        : { status: "UNVERIFIED", detail: "Run the Marketing API check." },
+      insights: !doc.hasCredential || !p.accountId ? { status: "UNAVAILABLE", detail: "Needs a Marketing API token with ads_read on the ad account." }
+        : insights ? { status: insights.status, detail: insights.error || "Spend is readable for ROAS." }
+        : { status: "UNVERIFIED", detail: "Run the Marketing API check." },
+    };
+  }
+  return result;
+}
+
 metaRoutes.get("/", async (req, res) => {
   const [doc, telegram, sources, products] = await Promise.all([
     MetaWorkspace.findById(req.params.business),
     TelegramSetting.findById("telegram").select("destinations._id destinations.name destinations.enabled").lean(),
-    OrderSource.find({ active: true }).select("name").sort({ sortOrder: 1, name: 1 }).lean(),
+    OrderSource.find({ active: true }).select("name isDefault").sort({ sortOrder: 1, name: 1 }).lean(),
     catalogModelFor(req.params.business).find({ active: true }).select("name price").sort({ sortOrder: 1, name: 1 }).lean(),
   ]);
   res.json(view(doc, {
@@ -138,7 +184,11 @@ metaRoutes.get("/", async (req, res) => {
       products,
       shopifyConfigured: shopifyConfigured(),
       milestones: CONVERSION_MILESTONES,
+      builtin: Object.fromEntries(Object.values(BUILTIN_PAGES).filter((d) => d.business === req.params.business)
+        .map((d) => [d.key, { url: publishedUrl(d), productKeys: d.productKeys }])),
     },
+    diagnostics: await diagnostics(doc),
+    marketingHealth: doc?.marketingHealth || null,
     can: {
       profiles: AREA.profiles.some((p) => can(req.user, p)),
       pages: AREA.pages.some((p) => can(req.user, p)),
@@ -186,6 +236,8 @@ for (const [collection, schema] of [
     const item = itemId === "new" ? null : doc[collection].id(id.parse(itemId));
     assert(itemId === "new" || item, "Record not found.", 404);
     if (collection === "pages") {
+      // Built-in pages keep their stable key and published address.
+      if (item?.builtinKey) data.url = item.url;
       assert(
         !data.profileId || doc.profiles.id(data.profileId),
         "Choose a profile belonging to this business.",
@@ -218,6 +270,7 @@ for (const [collection, schema] of [
     const doc = await editable(req);
     const item = doc[collection].id(id.parse(req.params.itemId));
     assert(item, "Record not found.", 404);
+    assert(!item.builtinKey, "Built-in landing pages cannot be removed. Turn off intake and tracking instead.", 409);
     if (collection === "pages") await MetaSecret.deleteOne({ _id: String(item._id) });
     if (collection === "profiles")
       assert(
@@ -325,42 +378,13 @@ metaRoutes.put("/profiles/:profileId/token", async (req, res) => {
   item.health = { status: "UNKNOWN" };
   await save(req, res, doc, token ? "META_CAPI_TOKEN_SAVED" : "META_CAPI_TOKEN_REMOVED", item.id);
 });
-const sanitized = (text) => String(text || "").replace(/access_token=[^&\s"]+/gi, "access_token=[redacted]").slice(0, 300);
-metaRoutes.post("/profiles/:profileId/test", async (req, res) => {
-  allow(req, "profiles");
-  const doc = await MetaWorkspace.findById(req.params.business);
-  assert(doc, "Profile not found.", 404);
-  const item = findProfile(doc, req.params.profileId);
-  const token = await profileToken(item._id);
-  assert(token, "Save a Conversions API token first.", 409);
-  let health;
-  try {
-    const url = new URL(`https://graph.facebook.com/${item.graphVersion || DEFAULT_GRAPH_VERSION}/${item.pixelId}`);
-    url.search = new URLSearchParams({ fields: "id,name" });
-    const response = await fetch(url, { headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(8000), redirect: "error" });
-    const payload = await response.json().catch(() => ({}));
-    health = response.ok && String(payload.id) === String(item.pixelId)
-      ? { status: "OK", checkedAt: new Date(), error: "" }
-      : { status: "ERROR", checkedAt: new Date(), error: sanitized(payload.error?.message || `HTTP ${response.status}`) };
-  } catch {
-    health = { status: "ERROR", checkedAt: new Date(), error: "Meta could not be reached." };
-  }
-  await MetaWorkspace.updateOne({ _id: doc._id, "profiles._id": item._id }, { $set: { "profiles.$.health": health } });
-  await audit(req.actor, "META_PROFILE_TESTED", "MetaWorkspace", item.id, doc._id, { status: health.status });
-  res.json(health);
-});
-// Sends one synthetic custom event with the profile's Test Event Code. Only
-// test-mode profiles; never a Purchase, never an order's data.
-metaRoutes.post("/profiles/:profileId/test-event", async (req, res) => {
-  allow(req, "events");
-  const doc = await MetaWorkspace.findById(req.params.business);
-  assert(doc, "Profile not found.", 404);
-  const item = findProfile(doc, req.params.profileId);
-  assert(item.mode === "TEST" && item.testEventCode, "Switch the profile to test mode with a Test Event Code first.", 409);
-  const token = await profileToken(item._id);
-  assert(token, "Save a Conversions API token first.", 409);
+// Conversions API check. A CAPI token (Events Manager) is authorized to
+// POST events to its dataset only: it cannot read the dataset node, so the
+// check never uses a Graph GET. With a Test Event Code it sends one synthetic
+// ERPConnectionTest custom event; otherwise it reports the last real delivery.
+async function sendTestEvent(item, token) {
   const now = Math.floor(Date.now() / 1000);
-  const result = await postEvents({
+  return postEvents({
     datasetId: item.pixelId,
     token,
     graphVersion: item.graphVersion,
@@ -373,6 +397,42 @@ metaRoutes.post("/profiles/:profileId/test-event", async (req, res) => {
       user_data: { external_id: ["logix-erp-connection-test"] },
     }],
   });
+}
+const testHealth = (result) => result.ok && result.eventsReceived === 1
+  ? { status: "OK", error: "", method: "TEST_EVENT", fbtraceId: result.fbtraceId }
+  : { status: "ERROR", error: result.error || "Meta did not report the event as received.", code: result.code, subcode: result.subcode, fbtraceId: result.fbtraceId, method: "TEST_EVENT" };
+
+metaRoutes.post("/profiles/:profileId/test", async (req, res) => {
+  allow(req, "profiles");
+  const doc = await MetaWorkspace.findById(req.params.business);
+  assert(doc, "Profile not found.", 404);
+  const item = findProfile(doc, req.params.profileId);
+  const token = await profileToken(item._id);
+  assert(token, "Save a Conversions API token first.", 409);
+  let health;
+  if (item.testEventCode) health = await recordCapiHealth(item._id, testHealth(await sendTestEvent(item, token)));
+  else {
+    const last = await MetaEvent.findOne({ profileId: item._id, state: { $in: ["ACCEPTED", "FAILED"] } }).sort({ updatedAt: -1 }).lean();
+    health = await recordCapiHealth(item._id, last?.state === "ACCEPTED"
+      ? { status: "OK", error: "", method: "DELIVERY" }
+      : last ? { status: "ERROR", error: last.lastError || "Last event failed.", method: "DELIVERY" }
+      : { status: "UNVERIFIED", error: "Add a Meta Test Event Code to verify delivery, or wait for the first confirmed order.", method: "DELIVERY" });
+  }
+  await audit(req.actor, "META_PROFILE_TESTED", "MetaWorkspace", item.id, doc._id, { status: health.status });
+  res.json({ ...health, testEventCode: item.testEventCode || null });
+});
+// Sends one synthetic custom event with the profile's Test Event Code. Never
+// a Purchase, never an order's data. Meta keeps test events in the dataset.
+metaRoutes.post("/profiles/:profileId/test-event", async (req, res) => {
+  allow(req, "events");
+  const doc = await MetaWorkspace.findById(req.params.business);
+  assert(doc, "Profile not found.", 404);
+  const item = findProfile(doc, req.params.profileId);
+  assert(item.testEventCode, "Add a Meta Test Event Code to this profile first.", 409);
+  const token = await profileToken(item._id);
+  assert(token, "Save a Conversions API token first.", 409);
+  const result = await sendTestEvent(item, token);
+  await recordCapiHealth(item._id, testHealth(result));
   await audit(req.actor, "META_TEST_EVENT_SENT", "MetaWorkspace", item.id, doc._id, { ok: result.ok });
   res.json({
     transmitted: true,
@@ -380,8 +440,34 @@ metaRoutes.post("/profiles/:profileId/test-event", async (req, res) => {
     eventsReceived: result.eventsReceived ?? null,
     fbtraceId: result.fbtraceId || null,
     error: result.ok ? null : result.error,
+    code: result.code ?? null,
     testEventCode: item.testEventCode,
   });
+});
+
+// Marketing API check with the Marketing token (never a CAPI token):
+// ad-account list, each profile's ad account, its insights and dataset.
+metaRoutes.post("/connection/test", async (req, res) => {
+  allow(req, "profiles");
+  const doc = await MetaWorkspace.findById(req.params.business);
+  const token = await tokenFor(req.params.business);
+  const run = async (key, label, path) => {
+    const r = await graphGet(token, path);
+    return r.ok
+      ? { key, label, status: "OK" }
+      : { key, label, status: "ERROR", error: r.error.message, hint: permissionHint(r.error), code: r.error.code, subcode: r.error.subcode, fbtraceId: r.error.fbtraceId };
+  };
+  const checks = [await run("adaccounts", "Ad account list (me/adaccounts)", "me/adaccounts?fields=id&limit=1")];
+  for (const accountId of [...new Set(doc.profiles.map((p) => p.accountId).filter(Boolean))]) {
+    checks.push(await run(`account:${accountId}`, `Ad account act_${accountId}`, `act_${accountId}?fields=id,account_status`));
+    checks.push(await run(`insights:${accountId}`, `Insights act_${accountId} (ads_read)`, `act_${accountId}/insights?fields=spend&date_preset=yesterday`));
+  }
+  for (const pixelId of [...new Set(doc.profiles.map((p) => p.pixelId).filter(Boolean))])
+    checks.push(await run(`dataset:${pixelId}`, `Dataset ${pixelId} metadata`, `${pixelId}?fields=id,name`));
+  const marketingHealth = { checkedAt: new Date(), checks };
+  await MetaWorkspace.updateOne({ _id: doc._id }, { $set: { marketingHealth } });
+  await audit(req.actor, "META_MARKETING_TESTED", "MetaWorkspace", doc._id, doc._id, { ok: checks.every((c) => c.status === "OK") });
+  res.json(marketingHealth);
 });
 
 // ---- Landing pages: intake secret ----

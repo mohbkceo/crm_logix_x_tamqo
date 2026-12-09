@@ -189,7 +189,7 @@ Tamqo and Logix each have their own expense manager, configurable categories, se
 
 ## Meta and landing pages
 
-Use **Settings → Integrations → Meta & landing pages** to manage ad accounts, web pixels and page assignments. The [setup guide](docs/meta-landing-pages.md) covers the landing connector, supported events and permissions.
+Use **Settings → Integrations → Meta Tracking** to manage tracking profiles, the built-in landing page and page assignments. The LogiX NFC landing page lives in `landing-pages/nfc-plaques/`, is built by `npm run build` (or `npm run build:landing`) and is served by the ERP at `/lp/nfc-plaques/`. The [setup guide](docs/meta-landing-pages.md) covers the page, supported events, Conversions API versus Marketing API health and permissions.
 
 ## ABEX TMS integration
 

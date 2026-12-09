@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyRound, Pencil, Plus, RefreshCw, Send, ShieldCheck } from "lucide-react";
+import { ExternalLink, KeyRound, Pencil, Plus, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import { api, date, human, params, useApi } from "../api";
 import {
   Badge,
@@ -15,6 +15,7 @@ import { useBusiness } from "../app/providers/BusinessContext";
 
 const eventLabels = {
   PageView: "Page visit",
+  ViewContent: "Offer viewed",
   InitiateCheckout: "Checkout started",
   Lead: "Order request submitted",
 };
@@ -210,18 +211,24 @@ function Editor({ type, initial, data, base, onClose, onSaved }) {
           </Field>
           {isPage ? (
             <>
-              <Field
-                label="Landing page URL"
-                hint="Enter the published page address without campaign parameters."
-              >
-                <input
-                  type="url"
-                  required
-                  value={draft.url}
-                  placeholder="https://shop.example.com/offer"
-                  onChange={(e) => set("url", e.target.value)}
-                />
-              </Field>
+              {draft.builtinKey ? (
+                <Field label="Published address" hint="Built into the project and served by the ERP. It follows the deployment address.">
+                  <input readOnly value={draft.url} />
+                </Field>
+              ) : (
+                <Field
+                  label="Landing page URL"
+                  hint="Enter the published page address without campaign parameters."
+                >
+                  <input
+                    type="url"
+                    required
+                    value={draft.url}
+                    placeholder="https://shop.example.com/offer"
+                    onChange={(e) => set("url", e.target.value)}
+                  />
+                </Field>
+              )}
               <Field label="Tracking profile">
                 <select
                   required={draft.enabled}
@@ -399,7 +406,7 @@ function Editor({ type, initial, data, base, onClose, onSaved }) {
           >
             Cancel
           </button>
-          {draft._id && (
+          {draft._id && !draft.builtinKey && (
             <button
               type="button"
               disabled={busy}
@@ -438,7 +445,7 @@ function ProfileServerFields({ draft, set }) {
         <input type="checkbox" checked={draft.serverEnabled} onChange={(e) => set("serverEnabled", e.target.checked)} />
         Server events through the Conversions API
       </label>
-      <Field label="Mode" hint="Test mode adds the Test Event Code so events appear only under Test Events.">
+      <Field label="Mode" hint="Testing adds the Test Event Code so events show in Events Manager → Test events. Meta still keeps test events in the dataset, so use a dedicated test dataset for isolation.">
         <select value={draft.mode} onChange={(e) => set("mode", e.target.value)}>
           <option value="TEST">Testing</option>
           <option value="PRODUCTION">Production</option>
@@ -464,6 +471,15 @@ function ProfileServerFields({ draft, set }) {
   );
 }
 
+// Orders without a chosen source use the ERP's default source; without one, checkout fails.
+const defaultSourceLabel = (options) => {
+  const fallback = (options.sources || []).find((s) => s.isDefault);
+  return fallback ? `Default source (${fallback.name})` : "Default source (none set: choose a source)";
+};
+
+const missingKeys = (page, data) =>
+  (data.options?.builtin?.[page.builtinKey]?.productKeys || []).filter((k) => !(page.products || []).some((m) => m.key === k));
+
 function PageIntakeFields({ draft, set, data }) {
   const options = data.options || {};
   const setMapping = (index, key, value) =>
@@ -480,7 +496,7 @@ function PageIntakeFields({ draft, set, data }) {
       </Field>
       <Field label="Order source">
         <select value={draft.sourceId || ""} onChange={(e) => set("sourceId", e.target.value || null)}>
-          <option value="">Default source</option>
+          <option value="">{defaultSourceLabel(options)}</option>
           {(options.sources || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
         </select>
       </Field>
@@ -503,6 +519,12 @@ function PageIntakeFields({ draft, set, data }) {
         <button type="button" onClick={() => set("products", [...draft.products, { key: "", label: "", catalogItemId: "", unitPrice: "", shopifyVariantId: "" }])}>
           <Plus size={14} /> Add product mapping
         </button>
+        {draft.builtinKey && missingKeys(draft, data).length > 0 && (
+          <button type="button" onClick={() => set("products", [...draft.products,
+            ...missingKeys(draft, data).map((key) => ({ key, label: "", catalogItemId: "", unitPrice: "", shopifyVariantId: "" }))])}>
+            <Plus size={14} /> Add the page’s product keys ({missingKeys(draft, data).join(", ")})
+          </button>
+        )}
       </div>
       <label className="checkbox-field">
         <input type="checkbox" checked={draft.shopifyEnabled} onChange={(e) => set("shopifyEnabled", e.target.checked)} />
@@ -739,9 +761,9 @@ function EventMonitor({ base, data }) {
       {data.can?.events && (
         <div className="detail-body">
           <strong>Meta Test Events</strong>
-          <p className="muted">Sends one synthetic <code>ERPConnectionTest</code> event with the profile’s Test Event Code. Never a Purchase, never customer data.</p>
+          <p className="muted">Sends one synthetic <code>ERPConnectionTest</code> custom event with the profile’s Test Event Code. Never a Purchase, never customer data. Meta keeps test events in the dataset; prefer a dedicated test dataset.</p>
           <div className="row-actions">
-            {data.profiles.filter((p) => p.mode === "TEST" && p.testEventCode && p.hasCapiToken).map((p) => (
+            {data.profiles.filter((p) => p.testEventCode && p.hasCapiToken).map((p) => (
               <button key={p._id} onClick={() => sendTest(p)}><Send size={14} /> Test {p.name}</button>
             ))}
           </div>
@@ -753,6 +775,152 @@ function EventMonitor({ base, data }) {
         </div>
       )}
     </Panel>
+  );
+}
+
+const TONE = { OK: "delivered", ERROR: "cancelled" };
+const HEALTH_LABEL = {
+  OK: "OK", ERROR: "Error", OFF: "Off", IDLE: "Not in use", UNVERIFIED: "Not verified",
+  NOT_CONNECTED: "Not connected", UNAVAILABLE: "Unavailable", SKIPPED: "Skipped",
+};
+function HealthBadge({ status }) {
+  return <Badge tone={TONE[status]}>{HEALTH_LABEL[status] || human(status || "UNKNOWN")}</Badge>;
+}
+// One line per channel: a working Conversions API is never shown as broken
+// because the Marketing API (discovery, ROAS) is not authorized.
+function ProfileHealth({ diag }) {
+  if (!diag) return null;
+  const rows = [
+    ["dataset", "Dataset / Pixel ID"],
+    ["browser", "Browser tracking"],
+    ["capi", "Conversions API delivery"],
+    ["marketing", "Marketing API access"],
+    ["insights", "Ad insights (ROAS)"],
+  ];
+  return (
+    <dl className="meta-health">
+      {rows.map(([key, label]) => {
+        const d = diag[key] || {};
+        return (
+          <div key={key}>
+            <dt>{label}</dt>
+            <dd>
+              <HealthBadge status={d.status} />{" "}
+              <small>
+                {d.detail}
+                {d.code ? ` · code ${d.code}` : ""}
+                {d.fbtraceId ? ` · trace ${d.fbtraceId}` : ""}
+                {key === "capi" && d.lastAcceptedAt ? ` · last accepted ${date(d.lastAcceptedAt, true)}` : ""}
+                {key === "capi" && d.failed ? ` · ${d.failed} failed event(s)` : ""}
+              </small>
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+function BuiltinPage({ page, data, base, edit, reload, setFeedback }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const profile = data.profiles.find((p) => p._id === page.profileId);
+  const missing = missingKeys(page, data);
+  const unmappedCatalog = (page.products || []).filter((m) => !m.catalogItemId);
+  async function assign(profileId) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`${base}/pages/${page._id}`, {
+        method: "PUT",
+        body: {
+          ...pick(page, PAGE_FIELDS),
+          profileId: profileId || null,
+          enabled: profileId ? page.enabled : false,
+          products: (page.products || []).map((m) => ({ ...m, unitPrice: m.unitPrice ?? null })),
+          revision: data.revision,
+        },
+      });
+      setFeedback(profileId
+        ? `${page.name} now uses ${data.profiles.find((p) => p._id === profileId)?.name}. New visits load this Pixel; open checkouts and earlier orders keep their dataset.`
+        : `${page.name} has no tracking profile. Browser tracking is off for new visits.`);
+      reload();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const ready = page.intakeEnabled && !missing.length;
+  return (
+    <div className="detail-body meta-builtin">
+      <div className="meta-builtin-head">
+        <div>
+          <strong>{page.name}</strong> <small>built in · {page.builtinKey}</small>
+          <br />
+          <a href={page.url} target="_blank" rel="noreferrer">{page.url}</a>
+        </div>
+        <div className="row-actions">
+          <a className="button" href={page.url} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Open landing page</a>
+          {data.can?.pages && <button onClick={() => edit("pages", page)}><Pencil size={14} /> Configure</button>}
+        </div>
+      </div>
+      <dl className="meta-health">
+        <div>
+          <dt>Connection</dt>
+          <dd>
+            <HealthBadge status={ready ? "OK" : page.intakeEnabled ? "ERROR" : "OFF"} />{" "}
+            <small>{!page.intakeEnabled ? "Order intake is off: the checkout shows “not available”." : missing.length ? `Missing product mappings: ${missing.join(", ")}` : "Checkout sends orders to Orders (auto)."}</small>
+          </dd>
+        </div>
+        <div>
+          <dt>Active Meta tracking profile</dt>
+          <dd>
+            <select aria-label="Active tracking profile" disabled={busy || !data.can?.pages} value={page.profileId || ""} onChange={(e) => assign(e.target.value)}>
+              <option value="">None (no Pixel, no server events for new orders)</option>
+              {data.profiles.filter((p) => !p.disabled).map((p) => (
+                <option key={p._id} value={p._id}>{p.name} · {p.pixelId} · {p.mode === "TEST" ? "Testing" : "Production"}</option>
+              ))}
+            </select>
+            <br />
+            <small>
+              {profile
+                ? `Browser Pixel ${page.enabled && profile.browserEnabled ? "on" : "off"} (${(page.events || []).join(", ") || "no events"}) · Server events ${profile.serverEnabled ? "on" : "off"}${profile.mode === "TEST" ? ` · Test code ${profile.testEventCode || "missing"}` : ""}`
+                : "Only one profile can be active on this page. Switching affects new visits only."}
+            </small>
+          </dd>
+        </div>
+        <div>
+          <dt>Product mappings</dt>
+          <dd>
+            <small>
+              {(page.products || []).map((m) => {
+                const product = data.options?.products?.find((p) => p._id === m.catalogItemId);
+                return `${m.key} → ${product?.name || "?"} (${m.unitPrice ?? product?.price ?? "?"} DA)`;
+              }).join(" · ") || "None"}
+              {unmappedCatalog.length ? " · some mappings have no ERP product" : ""}
+            </small>
+          </dd>
+        </div>
+        <div>
+          <dt>Shopify</dt>
+          <dd><small>{page.shopifyEnabled ? (data.options?.shopifyConfigured ? "On: COD order created after each ERP order" : "On, but Shopify credentials are not configured on the server") : "Off: orders stay ERP-only"}</small></dd>
+        </div>
+        <div>
+          <dt>Telegram</dt>
+          <dd><small>{(page.telegramDestinationIds || []).map((id) => data.options?.telegramDestinations?.find((d) => d._id === id)?.name || id).join(", ") || "Business routing (no group selected)"}</small></dd>
+        </div>
+        <div>
+          <dt>Last order received</dt>
+          <dd>
+            <small>{page.health?.lastOrderAt ? date(page.health.lastOrderAt, true) : "No order yet"}</small>
+            {page.health?.lastErrorAt && <><br /><small>Last checkout error {date(page.health.lastErrorAt, true)}: {page.health.lastError}</small></>}
+          </dd>
+        </div>
+      </dl>
+      {profile && <ProfileHealth diag={data.diagnostics?.[profile._id]} />}
+      <ErrorBox error={error} />
+    </div>
   );
 }
 
@@ -794,12 +962,26 @@ function BusinessSettings({ business }) {
       setBusy(false);
     }
   }
+  async function testMarketing() {
+    setFeedback("");
+    setFailure("");
+    try {
+      const result = await api(`${base}/connection/test`, { method: "POST" });
+      const failed = result.checks.filter((c) => c.status === "ERROR").length;
+      setFeedback(failed ? `Marketing API: ${failed} check(s) failed. Conversion tracking is not affected.` : "Marketing API: all checks passed.");
+      reload();
+    } catch (e) {
+      setFeedback(e.message);
+    }
+  }
   async function testProfile(profile) {
     setFeedback("");
     setFailure("");
     try {
       const health = await api(`${base}/profiles/${profile._id}/test`, { method: "POST" });
-      setFeedback(health.status === "OK" ? `${profile.name}: dataset reachable with this token.` : `${profile.name}: ${health.error}`);
+      setFeedback(health.status === "OK"
+        ? `${profile.name}: Conversions API ${health.method === "TEST_EVENT" ? `test event accepted by Meta${health.fbtraceId ? ` (trace ${health.fbtraceId})` : ""}. Check Events Manager → Test events, code ${health.testEventCode}.` : "last event accepted by Meta."}`
+        : `${profile.name}: ${health.error}${health.code ? ` (code ${health.code}${health.fbtraceId ? `, trace ${health.fbtraceId}` : ""})` : ""}`);
       reload();
     } catch (e) {
       setFeedback(e.message);
@@ -852,7 +1034,20 @@ function BusinessSettings({ business }) {
             <div className="detail-body">
               <Badge tone={data.hasCredential ? "delivered" : undefined}>
                 {data.hasCredential ? "Token saved" : "No token saved"}
-              </Badge>
+              </Badge>{" "}
+              {!data.hasCredential && <small>Discovery and ROAS are unavailable. Conversions API tracking does not need this token.</small>}
+              {data.hasCredential && data.can?.profiles && <button onClick={testMarketing}><ShieldCheck size={14} /> Check Marketing API</button>}
+              {data.marketingHealth?.checks?.length > 0 && (
+                <dl className="meta-health">
+                  {data.marketingHealth.checks.map((c) => (
+                    <div key={c.key}>
+                      <dt>{c.label}</dt>
+                      <dd><HealthBadge status={c.status} /> <small>{c.error ? `${c.error}${c.code ? ` · code ${c.code}` : ""}${c.fbtraceId ? ` · trace ${c.fbtraceId}` : ""}${c.hint ? `. ${c.hint}` : ""}` : "OK"}</small></dd>
+                    </div>
+                  ))}
+                  <small>Checked {date(data.marketingHealth.checkedAt, true)}</small>
+                </dl>
+              )}
             </div>
           </Panel>
           <Panel
@@ -875,14 +1070,16 @@ function BusinessSettings({ business }) {
                 {
                   key: "health",
                   label: "Connection",
-                  render: (r) => (
-                    <div>
-                      <Badge tone={r.health?.status === "OK" ? "delivered" : r.health?.status === "ERROR" ? "cancelled" : undefined}>
-                        {r.hasCapiToken ? human(r.health?.status || "UNKNOWN") : "No CAPI token"}
-                      </Badge>
-                      {r.health?.error && <><br /><small>{r.health.error}</small></>}
-                    </div>
-                  ),
+                  render: (r) => {
+                    const d = data.diagnostics?.[r._id] || {};
+                    return (
+                      <div>
+                        <small>CAPI</small> <HealthBadge status={d.capi?.status} />{" "}
+                        <small>Marketing</small> <HealthBadge status={d.marketing?.status} />
+                        {d.capi?.status === "ERROR" && d.capi.detail && <><br /><small>{d.capi.detail}{d.capi.code ? ` · code ${d.capi.code}` : ""}</small></>}
+                      </div>
+                    );
+                  },
                 },
                 {
                   key: "actions",
@@ -891,68 +1088,59 @@ function BusinessSettings({ business }) {
                     <div className="row-actions">
                       <button onClick={() => edit("profiles", row)}><Pencil size={14} /> Edit</button>
                       <button onClick={() => setCapi(row)}><KeyRound size={14} /> Token</button>
-                      {row.hasCapiToken && <button onClick={() => testProfile(row)}><ShieldCheck size={14} /> Test</button>}
+                      {row.hasCapiToken && <button onClick={() => testProfile(row)} title="Sends one ERPConnectionTest event with the Test Event Code, or reports the last delivery"><ShieldCheck size={14} /> Verify CAPI</button>}
                     </div>
                   ),
                 },
               ]}
             />
           </Panel>
+          {data.profiles.length > 0 && (
+            <Panel title="Integration health" subtitle="Each channel is verified separately with the credential it actually uses.">
+              {data.profiles.map((p) => (
+                <div className="detail-body" key={p._id}>
+                  <strong>{p.name}</strong> <small>{p.pixelId}</small>
+                  <ProfileHealth diag={data.diagnostics?.[p._id]} />
+                </div>
+              ))}
+            </Panel>
+          )}
         </>
       )}
       {area === "pages" && (
-        <Panel
-          title="Landing pages"
-          subtitle="Connected pages: tracking profile, browser events, order intake, product mappings, Shopify and Telegram routing."
-          action={data.can?.pages && (
-            <button onClick={() => edit("pages", emptyPage)}>
-              <Plus size={15} />
-              Add page
-            </button>
+        <>
+          <Panel
+            title="Landing page"
+            subtitle="The landing page is built into the project. Its design is fixed in code; its Meta tracking profile, events, product mappings, Shopify and Telegram routing are configured here."
+          >
+            {data.pages.filter((p) => p.builtinKey).map((page) => (
+              <BuiltinPage key={page._id} page={page} data={data} base={base} edit={edit} reload={reload} setFeedback={setFeedback} />
+            ))}
+            {!data.pages.some((p) => p.builtinKey) && <p className="detail-body">The built-in landing page registers itself when the server starts.</p>}
+          </Panel>
+          {data.pages.some((p) => !p.builtinKey) && (
+            <Panel title="External integrations" subtitle="Pages hosted elsewhere that sign their requests with an intake secret (kept for future integrations).">
+              <DataTable
+                rows={data.pages.filter((p) => !p.builtinKey)}
+                columns={[
+                  { key: "name", label: "Page", render: (row) => <div>{row.name}<br /><small>{row.url}</small></div> },
+                  { key: "profileId", label: "Profile", render: (row) => profileName(row.profileId) },
+                  { key: "enabled", label: "Status", render: (row) => <small>{row.intakeEnabled ? "Intake on" : "Intake off"} · {row.enabled ? "Pixel on" : "Pixel off"}</small> },
+                  {
+                    key: "actions",
+                    label: "",
+                    render: (row) => data.can?.pages && (
+                      <div className="row-actions">
+                        <button onClick={() => edit("pages", row)}>Edit</button>
+                        <button onClick={() => setInstall(row)}>Setup</button>
+                      </div>
+                    ),
+                  },
+                ]}
+              />
+            </Panel>
           )}
-        >
-          <DataTable
-            rows={data.pages}
-            empty="No landing pages linked."
-            columns={[
-              { key: "name", label: "Page", render: (row) => <div>{row.name}<br /><small>{row.url}</small></div> },
-              { key: "profileId", label: "Profile", render: (row) => profileName(row.profileId) },
-              {
-                key: "enabled",
-                label: "Status",
-                render: (row) => (
-                  <div>
-                    <Badge tone={row.intakeEnabled ? "delivered" : undefined}>{row.intakeEnabled ? "Intake on" : "Intake off"}</Badge>{" "}
-                    <Badge tone={row.enabled ? "delivered" : undefined}>{row.enabled ? "Pixel on" : "Pixel off"}</Badge>
-                    <br />
-                    <small>{(row.products || []).length} product(s) · Shopify {row.shopifyEnabled ? "on" : "off"}</small>
-                  </div>
-                ),
-              },
-              {
-                key: "health",
-                label: "Connection health",
-                render: (row) => (
-                  <small>
-                    {row.hasIntakeSecret ? "Secret issued" : "No secret"}
-                    <br />
-                    {row.health?.lastOrderAt ? `Last order ${date(row.health.lastOrderAt, true)}` : row.health?.lastConfigAt ? `Last seen ${date(row.health.lastConfigAt, true)}` : "Never connected"}
-                  </small>
-                ),
-              },
-              {
-                key: "actions",
-                label: "",
-                render: (row) => data.can?.pages && (
-                  <div className="row-actions">
-                    <button onClick={() => edit("pages", row)}>Edit</button>
-                    <button onClick={() => setInstall(row)}>Setup</button>
-                  </div>
-                ),
-              },
-            ]}
-          />
-        </Panel>
+        </>
       )}
       {area === "rules" && <RulesPanel base={base} data={data} reload={reload} setFeedback={setFeedback} />}
       {area === "events" && <EventMonitor base={base} data={data} />}

@@ -2,10 +2,10 @@ import js from "@eslint/js";
 import globals from "globals";
 import hooks from "eslint-plugin-react-hooks";
 export default [
-  { ignores: ["node_modules/**", "client/dist/**", ".local/**"] },
+  { ignores: ["node_modules/**", "client/dist/**", ".local/**", "landing-pages/*/dist/**", "graphify-out/**"] },
   js.configs.recommended,
   {
-    files: ["**/*.js", "**/*.jsx"],
+    files: ["**/*.js", "**/*.jsx", "landing-pages/**/*.mjs"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",

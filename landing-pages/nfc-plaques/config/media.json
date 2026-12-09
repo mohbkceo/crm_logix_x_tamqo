@@ -1,0 +1,102 @@
+{
+  "01-hero": {
+    "desktop": [
+      1920,
+      780
+    ],
+    "mobile": [
+      1080,
+      1530
+    ]
+  },
+  "02-problem": {
+    "desktop": [
+      1920,
+      700
+    ],
+    "mobile": [
+      1080,
+      1589
+    ]
+  },
+  "03-transformation": {
+    "desktop": [
+      1920,
+      1345
+    ],
+    "mobile": [
+      1080,
+      1810
+    ]
+  },
+  "04-benefits": {
+    "desktop": [
+      1920,
+      868
+    ],
+    "mobile": [
+      1080,
+      2013
+    ]
+  },
+  "05-how-it-works": {
+    "desktop": [
+      1920,
+      1315
+    ],
+    "mobile": [
+      1080,
+      1885
+    ]
+  },
+  "06-social-media": {
+    "desktop": [
+      1920,
+      733
+    ],
+    "mobile": [
+      1080,
+      1672
+    ]
+  },
+  "07-use-cases": {
+    "desktop": [
+      1920,
+      707
+    ],
+    "mobile": [
+      1080,
+      1509
+    ]
+  },
+  "08-products": {
+    "desktop": [
+      1920,
+      1222
+    ],
+    "mobile": [
+      1080,
+      1664
+    ]
+  },
+  "09-reassurance": {
+    "desktop": [
+      1920,
+      700
+    ],
+    "mobile": [
+      1080,
+      1743
+    ]
+  },
+  "10-final-cta": {
+    "desktop": [
+      1920,
+      720
+    ],
+    "mobile": [
+      1080,
+      1493
+    ]
+  }
+}

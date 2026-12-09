@@ -19,10 +19,17 @@ const profileSchema = new Schema({
   disabled: { type: Boolean, default: false },
   hasCapiToken: { type: Boolean, default: false },
   tokenUpdatedAt: Date,
+  // Conversions API delivery health (POST /{dataset}/events only). Never
+  // derived from Marketing API reads, which a CAPI token cannot perform.
   health: {
-    status: { type: String, enum: ["UNKNOWN", "OK", "ERROR"], default: "UNKNOWN" },
+    status: { type: String, enum: ["UNKNOWN", "OK", "ERROR", "UNVERIFIED"], default: "UNKNOWN" },
     checkedAt: Date,
     error: String,
+    code: Number,
+    subcode: Number,
+    fbtraceId: String,
+    // TEST_EVENT: explicit test event; DELIVERY: an outbox event.
+    method: String,
   },
 });
 
@@ -41,6 +48,9 @@ const productMappingSchema = new Schema(
 
 const pageSchema = new Schema({
   name: String,
+  // Stable key of a landing page whose source is in this repository
+  // (landing-pages/<key>). Built-in pages are registered automatically.
+  builtinKey: String,
   url: String,
   profileId: Schema.Types.ObjectId,
   enabled: Boolean,
@@ -77,6 +87,24 @@ const schema = new Schema(
     pages: [pageSchema],
     credential: { type: String, select: false },
     hasCredential: { type: Boolean, default: false },
+    // Marketing API (asset discovery, insights) checks with the Marketing
+    // token. Independent from Conversions API delivery.
+    marketingHealth: {
+      checkedAt: Date,
+      checks: [
+        {
+          _id: false,
+          key: String,
+          label: String,
+          status: { type: String, enum: ["OK", "ERROR", "SKIPPED"] },
+          error: String,
+          hint: String,
+          code: Number,
+          subcode: Number,
+          fbtraceId: String,
+        },
+      ],
+    },
   },
   { optimisticConcurrency: true },
 );

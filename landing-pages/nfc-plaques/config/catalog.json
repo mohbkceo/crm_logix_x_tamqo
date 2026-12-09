@@ -1,0 +1,4 @@
+{
+  "plaque": { "name": "Plaque NFC", "size": "20 × 20 cm", "price": { "standard": 2900, "custom": 3200 } },
+  "stand": { "name": "Stand NFC", "size": "16 × 26 cm", "price": { "standard": 3500, "custom": 4500 } }
+}

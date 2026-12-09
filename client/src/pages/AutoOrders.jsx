@@ -124,6 +124,7 @@ export function StatusPill({ status, onClick, open, disabled, ...props }) {
 function StatusDropdown({ order, permissions, onChoose }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const [place, setPlace] = useState(null);
   const root = useRef(null);
   const listId = useId();
   const status = order.confirmation?.status || "NEW";
@@ -136,8 +137,16 @@ function StatusDropdown({ order, permissions, onChoose }) {
   useEffect(() => {
     if (!open) return;
     const close = (event) => !root.current?.contains(event.target) && setOpen(false);
+    // The menu is fixed-positioned so the table's scroll container never clips it.
+    const dismiss = () => setOpen(false);
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    window.addEventListener("resize", dismiss);
+    window.addEventListener("scroll", dismiss, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("scroll", dismiss, true);
+    };
   }, [open]);
   useEffect(() => {
     if (open) root.current?.querySelectorAll("[role=option]")[active]?.focus();
@@ -171,11 +180,18 @@ function StatusDropdown({ order, permissions, onChoose }) {
         onClick={(event) => {
           event.stopPropagation();
           setActive(Math.max(0, MENU.indexOf(status)));
+          const rect = root.current.getBoundingClientRect();
+          const height = MENU.length * 34 + 14;
+          const below = window.innerHeight - rect.bottom - 8 >= height;
+          setPlace({
+            left: Math.min(rect.left, window.innerWidth - 216),
+            ...(below ? { top: rect.bottom + 6 } : { top: "auto", bottom: window.innerHeight - rect.top + 6 }),
+          });
           setOpen((v) => !v);
         }}
       />
       {open && (
-        <ul className="ao-menu" role="listbox" id={listId} aria-label="Confirmation status">
+        <ul className="ao-menu" role="listbox" id={listId} aria-label="Confirmation status" style={{ position: "fixed", ...place }}>
           {MENU.map((s) => {
             const { icon: Icon, tone } = STATUS_STYLE[s];
             const enabled = allowed(s);

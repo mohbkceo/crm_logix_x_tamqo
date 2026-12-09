@@ -1,0 +1,20 @@
+{
+  "name": "@workspace/landing-nfc-plaques",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Built-in LogiX NFC plaques landing page. Served by the ERP at /lp/nfc-plaques/.",
+  "scripts": {
+    "build": "node scripts/render-page.mjs && vite build",
+    "dev": "node scripts/render-page.mjs && vite"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.1"
+  }
+}

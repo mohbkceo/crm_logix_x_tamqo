@@ -1,0 +1,23 @@
+import { metaEvent } from './tracking.mjs'
+
+const seen = new Set()
+
+// Page analytics events and the Meta browser events they correspond to.
+// Meta events are sent only if enabled in the ERP and after consent.
+const META = {
+  logix_landing_view: () => ['PageView'],
+  logix_order_view: () => ['ViewContent', { content_type: 'product' }],
+  logix_checkout_initiation: p => ['InitiateCheckout', { content_ids: [`${p.product}:${p.design}`], content_type: 'product' }],
+  logix_order_submitted: p => ['Lead', { content_ids: [`${p.product}:${p.design}`], content_type: 'product', currency: 'DZD', ...(Number.isFinite(p.value) ? { value: p.value } : {}) }],
+}
+
+// Use an existing tag-manager installation if the deployment supplies one.
+export function track(event, properties = {}, once) {
+  // metaEvent keeps its own once-only record, set only when consent allows
+  // sending, so an event retried after consent is not lost.
+  const meta = META[event]?.(properties)
+  if (meta) metaEvent(meta[0], meta[1], once ? `${meta[0]}:${once}` : meta[0])
+  if (once && seen.has(event + ':' + once)) return
+  if (once) seen.add(event + ':' + once)
+  if (Array.isArray(globalThis.dataLayer)) globalThis.dataLayer.push({ event, ...properties })
+}

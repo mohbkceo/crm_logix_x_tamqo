@@ -6,7 +6,11 @@ export default defineConfig({
   server: {
     port: Number(process.env.WEB_PORT || 5173),
     strictPort: true,
-    proxy: { "/api": `http://127.0.0.1:${process.env.PORT || 4000}` },
+    proxy: {
+      "/api": `http://127.0.0.1:${process.env.PORT || 4000}`,
+      // Built-in public landing pages are served by the API.
+      "/lp": `http://127.0.0.1:${process.env.PORT || 4000}`,
+    },
   },
   build: {
     sourcemap: false,

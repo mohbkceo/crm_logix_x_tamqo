@@ -161,12 +161,16 @@ export async function postEvents({ datasetId, token, graphVersion, data, testEve
     return { ok: false, transient: true, status: 0, error: sanitize(error?.name === "TimeoutError" ? "Meta request timed out" : "Meta could not be reached") };
   }
   if (!response.ok || payload?.error) {
-    const transient = response.status === 429 || response.status >= 500 || payload?.error?.is_transient === true;
+    const e = payload?.error || {};
+    const transient = response.status === 429 || response.status >= 500 || e.is_transient === true;
     return {
       ok: false,
       transient,
       status: response.status,
-      error: sanitize(payload?.error?.message || `Meta returned HTTP ${response.status}`),
+      error: sanitize(e.message || `Meta returned HTTP ${response.status}`),
+      code: Number.isFinite(e.code) ? e.code : undefined,
+      subcode: Number.isFinite(e.error_subcode) ? e.error_subcode : undefined,
+      fbtraceId: typeof e.fbtrace_id === "string" ? e.fbtrace_id : undefined,
     };
   }
   return {
@@ -175,6 +179,17 @@ export async function postEvents({ datasetId, token, graphVersion, data, testEve
     eventsReceived: Number(payload.events_received),
     fbtraceId: typeof payload.fbtrace_id === "string" ? payload.fbtrace_id : undefined,
   };
+}
+
+// Stores the Conversions API health of a profile (never a token).
+export async function recordCapiHealth(profileId, health) {
+  const value = { checkedAt: new Date(), ...health };
+  for (const k of Object.keys(value)) if (value[k] === undefined) delete value[k];
+  await MetaWorkspace.updateOne(
+    { "profiles._id": profileId },
+    { $set: { "profiles.$.health": value } },
+  ).catch(() => {});
+  return value;
 }
 
 const backoff = (attempts) =>
@@ -236,6 +251,11 @@ export async function deliverEvent(event, { post = postEvents } = {}) {
     data: [event.payload],
     testEventCode,
   });
+  // Real delivery outcome is the Conversions API health of the profile.
+  if (result.ok || !result.transient)
+    await recordCapiHealth(profile._id, result.ok && result.eventsReceived === 1
+      ? { status: "OK", error: "", method: "DELIVERY" }
+      : { status: "ERROR", error: result.error || "Meta did not report the event as received.", code: result.code, subcode: result.subcode, fbtraceId: result.fbtraceId, method: "DELIVERY" });
   if (result.ok && result.eventsReceived === 1)
     return finish(event, {
       state: "ACCEPTED",

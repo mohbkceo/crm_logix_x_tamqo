@@ -164,7 +164,7 @@ button.ao-pill:focus-visible { outline: 2px solid var(--tone); outline-offset: 2
 .ao-pill[aria-expanded="true"] .ao-caret { transform: rotate(180deg); }
 .ao-dropdown { position: relative; display: inline-block; }
 .ao-menu {
-  position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; min-width: 200px;
+  position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; min-width: 200px;
   margin: 0; padding: 6px; list-style: none; background: white;
   border: 1px solid var(--ao-border); border-radius: 12px; box-shadow: 0 1px 2px rgb(16 24 40 / 6%);
   animation: ao-pop 0.12s ease-out;
