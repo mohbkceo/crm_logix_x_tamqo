@@ -8,7 +8,7 @@ const money = amount => `${new Intl.NumberFormat('fr-DZ').format(amount)} دج`
 const methodName = { home: ui.home, desk: ui.desk }
 const reset = {
   product: 'plaque', design: 'standard', quantity: 1, name: '', phone: '',
-  wilaya: '', commune: '', method: 'home', shop: '', notes: '',
+  wilaya: '', commune: '', method: 'home',
 }
 const messages = {
   name: ui.nameError, phone: ui.phoneError, wilaya: ui.wilayaError, commune: ui.communeError,
@@ -33,22 +33,14 @@ function fieldState(field, errors) {
   }
 }
 
-function Field({ field, draft, change, errors, type = 'text', optional = false }) {
-  const label = ui[field === 'shop' ? 'store' : field]
-  const shared = {
-    id: field, name: field, value: draft[field], className: 'form-control',
-    required: !optional, onChange: event => change(field, event.target.value),
-    ...fieldState(field, errors),
-  }
+function Field({ field, draft, change, errors, type = 'text' }) {
   return (
     <label className="block min-w-0 font-semibold" htmlFor={field}>
-      {label} {optional && <span className="text-sm font-normal text-slate-600">({ui.optional})</span>}
-      {field === 'notes'
-        ? <textarea {...shared} rows={2} maxLength={500} className="form-control resize-y font-normal" />
-        : <input {...shared} type={type} maxLength={type === 'tel' ? 24 : 100}
-            dir={type === 'tel' ? 'ltr' : undefined}
-            autoComplete={{ name: 'name', phone: 'tel', shop: 'organization' }[field]}
-            className="form-control font-normal" />}
+      {ui[field]}
+      <input id={field} name={field} value={draft[field]} required
+        onChange={event => change(field, event.target.value)} {...fieldState(field, errors)}
+        type={type} maxLength={type === 'tel' ? 24 : 100} dir={type === 'tel' ? 'ltr' : undefined}
+        autoComplete={{ name: 'name', phone: 'tel' }[field]} className="form-control font-normal" />
       <ErrorMessage field={field} errors={errors} />
     </label>
   )
@@ -147,8 +139,6 @@ function CustomerDetails({ config, draft, change, errors }) {
           </div>
           <ErrorMessage field="method" errors={errors} />
         </fieldset>
-        <Field field="shop" optional {...{ draft, change, errors }} />
-        <Field field="notes" optional {...{ draft, change, errors }} />
       </div>
     </div>
   )
