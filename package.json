@@ -25,6 +25,7 @@
     "test:readiness-browser": "node scripts/readiness-browser-check.js",
     "format": "prettier --write \"client/src/**/*.{js,jsx,css}\" \"server/**/*.js\" \"scripts/*.js\"",
     "migrate": "node server/src/migrate.js",
+    "platform:migrate": "node server/src/migrations/platform.js",
     "media:migrate": "node server/src/media.js",
     "build:landing": "npm run build -w landing-pages/nfc-plaques"
   },
