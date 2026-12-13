@@ -348,6 +348,8 @@ export const Order = create(
     refunds: [{
       amount: money,
       allocations: { LOGIX: { type: Number, default: 0, min: 0 }, TAMQO: { type: Number, default: 0, min: 0 } },
+      // Generalized allocation of the refund by brand (sums to amount).
+      brandAllocations: [new Schema({ brandCode: String, amount: Number }, { _id: false })],
       note: { type: String, maxlength: 2000 },
       createdAt: { type: Date, default: Date.now },
       createdBy: actorSchema,

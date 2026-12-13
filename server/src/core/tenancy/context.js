@@ -28,11 +28,20 @@ export const toObjectId = (value) =>
     ? value
     : new mongoose.Types.ObjectId(String(value));
 
+// Mongoose queries and aggregations are lazy: returned unawaited, they would
+// execute later, outside the context. They are executed inside it instead.
+const inside = (fn) => () => {
+  const result = fn();
+  return result && typeof result.exec === "function" && typeof result.then === "function"
+    ? result.exec()
+    : result;
+};
+
 export function runInTenant(ctx, fn) {
   assertOrganizationContext(ctx);
   return storage.run(
     Object.freeze({ ...ctx, organizationId: toObjectId(ctx.organizationId) }),
-    fn,
+    inside(fn),
   );
 }
 
@@ -48,7 +57,7 @@ export const withOrganization = (organizationId, fn) =>
 // membership resolution and background claims. Every call site is a
 // deliberate, reviewed exception.
 export const runUnscoped = (fn) =>
-  storage.run(Object.freeze({ unscoped: true }), fn);
+  storage.run(Object.freeze({ unscoped: true }), inside(fn));
 
 // Query filter selecting an organization's records. Legacy records written
 // before the migration have no organizationId and belong to the legacy

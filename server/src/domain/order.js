@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { assert } from "../errors.js";
 import {
-  BUSINESS,
   PAYMENT_METHODS,
   DELIVERY_TYPES,
   TRANSITIONS,
 } from "../constants.js";
 export const round = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
-export function normalizePhone(raw) {
+export function normalizePhone(raw, country = "DZ") {
+  if (country !== "DZ") return normalizeInternationalPhone(raw);
   let n = String(raw || "").replace(/[\s().-]/g, "");
   if (n.startsWith("00213")) n = n.slice(2);
   if (n.startsWith("+")) n = n.slice(1);
@@ -18,7 +18,18 @@ export function normalizePhone(raw) {
   );
   return "+" + n;
 }
+// Organizations outside Algeria: international format, 8 to 15 digits.
+export function normalizeInternationalPhone(raw) {
+  let n = String(raw || "").replace(/[\s().-]/g, "");
+  if (n.startsWith("00")) n = n.slice(2);
+  if (n.startsWith("+")) n = n.slice(1);
+  assert(/^[1-9]\d{7,14}$/.test(n), "Enter a valid phone number in international format.");
+  return "+" + n;
+}
 const id = z.string().regex(/^[a-f\d]{24}$/i, "Invalid record ID");
+// Brand code (LOGIX / TAMQO in the legacy workspace); validated against the
+// organization's brands when the order is materialized.
+export const brandCodeInput = z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_]{1,29}$/, "Unknown business");
 const amount = z
   .number()
   .finite()
@@ -34,17 +45,20 @@ export const orderInput = z.object({
     phoneA: z.string().min(1).max(30),
     phoneB: z.string().max(30).optional().default(""),
   }),
-  location: z.object({
-    wilayaId: id,
-    commune: z.string().trim().min(1).max(150),
-    address: z.string().trim().min(3).max(500),
-  }),
+  // Required whenever an item ships (always in the legacy workspace).
+  location: z
+    .object({
+      wilayaId: id,
+      commune: z.string().trim().min(1).max(150),
+      address: z.string().trim().min(3).max(500),
+    })
+    .optional(),
   note: z.string().max(2000).optional().default(""),
   sourceId: id.optional(),
   items: z
     .array(
       z.object({
-        business: z.enum(BUSINESS),
+        business: brandCodeInput,
         catalogItemId: id,
         unitPrice: amount.optional(),
         quantity: z.number().int().min(1).max(10000),
@@ -54,7 +68,8 @@ export const orderInput = z.object({
     )
     .min(1)
     .max(50),
-  delivery: z.object({
+  delivery: z
+    .object({
     agencyId: id.optional(),
     type: z.enum(DELIVERY_TYPES),
     exchange: z.boolean().default(false),
@@ -67,7 +82,8 @@ export const orderInput = z.object({
       .transform((value) => value.toLowerCase())
       .nullish(),
     pickupHubName: z.string().trim().max(200).nullish(),
-  }),
+  })
+    .optional(),
   deliveryCharged: amount.optional(),
   payment: z.object({
     method: z.enum(PAYMENT_METHODS),
@@ -75,7 +91,17 @@ export const orderInput = z.object({
   }),
   revision: z.number().int().min(0).optional(),
 });
-export function calculateFinancials(items, deliveryCharged, payment) {
+// Revenue per brand, in item order. Delivery is never part of it.
+export function revenueAllocations(items) {
+  const byBrand = new Map();
+  for (const item of items) byBrand.set(item.business, round((byBrand.get(item.business) || 0) + item.subtotal));
+  return [...byBrand].map(([brandCode, amount]) => ({ brandCode, amount }));
+}
+// `legacy`: classify with the historical Logix × Tamqo business types and
+// keep their exact revenue formulas.
+export function calculateFinancials(items, deliveryCharged, payment, { legacy = true } = {}) {
+  const allocations = revenueAllocations(items);
+  const brandCodes = allocations.map((a) => a.brandCode);
   const tamqoRevenue = round(
     items
       .filter((x) => x.business === "TAMQO")
@@ -86,7 +112,9 @@ export function calculateFinancials(items, deliveryCharged, payment) {
       .filter((x) => x.business === "LOGIX")
       .reduce((s, x) => s + x.subtotal, 0),
   );
-  const productRevenue = round(tamqoRevenue + logixRevenue),
+  const productRevenue = legacy
+      ? round(tamqoRevenue + logixRevenue)
+      : round(allocations.reduce((s, a) => s + a.amount, 0)),
     totalOrderValue = round(productRevenue + deliveryCharged);
   assert(
     Number.isSafeInteger(Math.round(totalOrderValue * 100)) &&
@@ -111,11 +139,16 @@ export function calculateFinancials(items, deliveryCharged, payment) {
   return {
     tamqoRevenue,
     logixRevenue,
+    brandCodes,
+    revenueAllocations: allocations,
     productRevenue,
     deliveryCharged,
     totalOrderValue,
-    businessType:
-      businesses.size === 2
+    businessType: !legacy
+      ? brandCodes.length > 1
+        ? "MULTI_BRAND"
+        : "SINGLE_BRAND"
+      : businesses.size === 2
         ? "PARTNERSHIP"
         : businesses.has("TAMQO")
           ? "TAMQO_ONLY"

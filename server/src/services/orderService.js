@@ -28,7 +28,23 @@ import { abexOrderSnapshot } from "./delivery/abexMapper.js";
 import { mapOrderToPackage, sanitizeProviderData } from "./delivery/deliveryMapper.js";
 import { enqueueOrderCreated, enqueueAutoOrderReceived } from "./notifications/notificationOutboxService.js";
 import { enqueueMilestone } from "./meta/metaEvents.js";
+import { z } from "zod";
+import { Organization, Brand } from "../core/tenancy/models.js";
+import { currentIsLegacy, activeOrganizationId } from "../core/tenancy/context.js";
+import { itemSnapshot } from "./catalogService.js";
+import { workflowForItems, initialWorkflowState } from "../modules/workflows/service.js";
+import { publishEvent } from "../modules/events/service.js";
 export const transaction = (fn) => mongoose.connection.transaction(fn);
+// Organizations other than the legacy workspace: the order starts on the
+// configurable workflow covering its items, with a fulfillment status.
+async function generalizedOrderState(items, actor, session) {
+  if (currentIsLegacy()) return {};
+  const workflow = await workflowForItems(items);
+  return {
+    fulfillmentStatus: "UNFULFILLED",
+    ...(workflow ? { workflow: initialWorkflowState(workflow, typeof actor === "object" ? actor : undefined) } : {}),
+  };
+}
 export async function allocateOrderNumber() {
   // Allocate outside order transactions so rolled-back numbers are never reused.
   const year = new Date().getUTCFullYear();
@@ -39,16 +55,27 @@ export async function allocateOrderNumber() {
   );
   return `ORD-${year}-${String(counter.value).padStart(6, "0")}`;
 }
+// Location and delivery are always required in the legacy workspace and
+// whenever an item ships elsewhere.
+const shippingInput = z.object({ location: z.object({}).passthrough(), delivery: z.object({}).passthrough() });
 export async function materialize(input, session, existing, { persistCustomer = true } = {}) {
+  const legacy = currentIsLegacy();
+  const organization = legacy ? null : await Organization.findById(activeOrganizationId()).lean();
+  const country = organization?.country || "DZ";
   const p = orderInput.parse(input),
-    phone = normalizePhone(p.customer.phoneA);
-  const wilaya = await Wilaya.findById(p.location.wilayaId).session(session);
-  assert(
-    wilaya &&
-      (wilaya.active ||
-        String(existing?.location.wilayaId) === p.location.wilayaId),
-    "Select an active Wilaya.",
-  );
+    phone = normalizePhone(p.customer.phoneA, country);
+  const loadWilaya = async () => {
+    shippingInput.parse(p);
+    const found = await Wilaya.findById(p.location.wilayaId).session(session);
+    assert(
+      found &&
+        (found.active ||
+          String(existing?.location?.wilayaId) === p.location.wilayaId),
+      "Select an active Wilaya.",
+    );
+    return found;
+  };
+  let wilaya = legacy ? await loadWilaya() : null;
   const source = await (
     p.sourceId
       ? OrderSource.findById(p.sourceId)
@@ -58,6 +85,16 @@ export async function materialize(input, session, existing, { persistCustomer = 
     source && (source.active || String(existing?.source.id) === p.sourceId),
     "Select an active source.",
   );
+  if (!legacy) {
+    // Brands are validated against the organization; a brand deactivated
+    // later remains valid on the orders that already use it.
+    const codes = [...new Set(p.items.map((i) => i.business))];
+    const brands = await Brand.find({ code: { $in: codes } }).session(session).lean();
+    for (const code of codes) {
+      const brand = brands.find((b) => b.code === code);
+      assert(brand && (brand.active || existing?.items.some((x) => x.business === code)), "Unknown business");
+    }
+  }
   const items = [];
   for (const item of p.items) {
     const old = existing?.items.find(
@@ -74,22 +111,28 @@ export async function materialize(input, session, existing, { persistCustomer = 
       },
     );
     const price = item.unitPrice ?? old?.unitPrice ?? catalog.price;
+    // Historical snapshot: later catalog changes never alter this order.
+    const { legacy: legacyItem, ...snapshot } = itemSnapshot(item.business, catalog);
+    const kept = old ? pickSnapshot(old) : {};
     items.push({
       ...item,
-      type: item.business === "TAMQO" ? "PLAN" : "PRODUCT",
+      ...(legacyItem ? {} : { ...snapshot, ...kept }),
+      type: legacyItem ? snapshot.type : kept.type ?? snapshot.type,
       name: old?.name ?? catalog.name,
       unitPrice: price,
       subtotal: round(price * item.quantity),
-      durationDays: old?.durationDays ?? catalog.durationDays,
-      isRenewal: item.business === "TAMQO" && item.isRenewal,
+      durationDays: old?.durationDays ?? snapshot.durationDays,
+      isRenewal: (legacyItem ? item.business === "TAMQO" : snapshot.type === "PLAN") && item.isRenewal,
       specifications: item.specifications ?? old?.specifications ?? '',
     });
   }
+  const requiresShipping = legacy || items.some((i) => i.requiresShipping);
+  if (!legacy && requiresShipping) wilaya = await loadWilaya();
   const customer = {
     ...p.customer,
     normalizedPhone: phone,
     normalizedPhoneB: p.customer.phoneB
-      ? normalizePhone(p.customer.phoneB)
+      ? normalizePhone(p.customer.phoneB, country)
       : "",
   };
   const person = persistCustomer ? await Customer.findOneAndUpdate(
@@ -97,15 +140,33 @@ export async function materialize(input, session, existing, { persistCustomer = 
     { $set: customer },
     { upsert: true, new: true, session, runValidators: true },
   ) : await Customer.findOne({ normalizedPhone: phone }).session(session);
+  if (!requiresShipping) {
+    // Digital products, services and subscriptions: no address, courier or
+    // delivery fee is required.
+    const deliveryCharged = p.deliveryCharged ?? 0;
+    return {
+      customerId: person?._id || existing?.customerId,
+      customer,
+      requiresShipping: false,
+      location: undefined,
+      delivery: undefined,
+      source: sourceSnapshot(source, existing),
+      items,
+      note: p.note,
+      ...calculateFinancials(items, deliveryCharged, p.payment, { legacy }),
+    };
+  }
   const agency = await (
     p.delivery.agencyId
       ? DeliveryAgency.findById(p.delivery.agencyId)
-      : DeliveryAgency.findOne({ code: "ABEX" })
+      : legacy
+        ? DeliveryAgency.findOne({ code: "ABEX" })
+        : DeliveryAgency.findOne({ active: true, businesses: { $all: [...new Set(items.map((i) => i.business))] } }).sort({ createdAt: 1 })
   ).session(session);
   assert(
     agency &&
       (agency.active ||
-        String(existing?.delivery.agencyId) === String(agency._id)),
+        String(existing?.delivery?.agencyId) === String(agency._id)),
     "Select an active delivery agency",
   );
   assert(
@@ -129,21 +190,16 @@ export async function materialize(input, session, existing, { persistCustomer = 
   return {
     customerId: person?._id || existing?.customerId,
     customer,
+    ...(legacy ? {} : { requiresShipping: true }),
     location: {
       ...p.location,
       wilayaName:
-        existing && String(existing.location.wilayaId) === p.location.wilayaId
+        existing && String(existing.location?.wilayaId) === p.location.wilayaId
           ? existing.location.wilayaName
           : wilaya.name,
       agencyId: wilaya.agencyId,
     },
-    source: {
-      id: source._id,
-      name:
-        existing && String(existing.source.id) === String(source._id)
-          ? existing.source.name
-          : source.name,
-    },
+    source: sourceSnapshot(source, existing),
     items,
     note: p.note,
     delivery: {
@@ -156,18 +212,31 @@ export async function materialize(input, session, existing, { persistCustomer = 
         undefined,
       agencyId: agency._id,
       agencyName:
-        String(existing?.delivery.agencyId) === String(agency._id)
+        String(existing?.delivery?.agencyId) === String(agency._id)
           ? existing.delivery.agencyName
           : agency.name,
       charged: deliveryCharged,
     },
-    ...calculateFinancials(items, deliveryCharged, p.payment),
+    ...calculateFinancials(items, deliveryCharged, p.payment, { legacy }),
   };
 }
-// The production stage is initialized for LOGIX product orders. Shared by
-// manual creation and by telephone confirmation of an automated order.
+const sourceSnapshot = (source, existing) => ({
+  id: source._id,
+  name:
+    existing && String(existing.source.id) === String(source._id)
+      ? existing.source.name
+      : source.name,
+});
+// Item fields captured when the item was first added to the order.
+const SNAPSHOT_FIELDS = ["type", "productType", "sku", "unitCost", "requiresShipping", "requiresProduction"];
+const pickSnapshot = (item) =>
+  Object.fromEntries(SNAPSHOT_FIELDS.filter((k) => item[k] !== undefined && item[k] !== null).map((k) => [k, item[k]]));
+// Legacy production engine: initialized for Logix product orders of the
+// legacy workspace. Shared by manual creation and by telephone confirmation
+// of an automated order. Other organizations use configurable workflows.
+const legacyProductionItems = (items) => items.some((i) => i.business === "LOGIX" && i.type === "PRODUCT");
 export const productionTracking = (items) =>
-  items.some((i) => i.business === "LOGIX" && i.type === "PRODUCT")
+  currentIsLegacy() && legacyProductionItems(items)
     ? { stage: "PREPARING", stageEnteredAt: new Date(), initializedAt: new Date() }
     : undefined;
 // `intake` (landing-page orders only) adds acquisition, confirmation and
@@ -188,9 +257,10 @@ export async function createOrder(input, actor = "admin", { notify = false, expe
               history: [{ status: "NEW", at: new Date(), actor, via: "SYSTEM" }] },
             shopify: intake.shopify,
             confirmationHold: true,
-          } : data.items.some(i => i.business === 'LOGIX' && i.type === 'PRODUCT') ? {
-            tracking: { stage: 'PREPARING', stageEnteredAt: new Date(), initializedAt: new Date() },
+          } : productionTracking(data.items) ? {
+            tracking: productionTracking(data.items),
           } : {}),
+          ...(await generalizedOrderState(data.items, actor, session)),
           orderNumber,
           createdBy: typeof actor === "object" ? actor : undefined,
           lastUpdatedBy: typeof actor === "object" ? actor : undefined,
@@ -227,6 +297,7 @@ export async function createOrder(input, actor = "admin", { notify = false, expe
     // with the order; delivery happens later in the notification worker.
     if (notify) await enqueueOrderCreated(order, session, { expectedImages });
     if (intake) await enqueueAutoOrderReceived(order, session);
+    await publishEvent("order.created", { orderId: order._id, customerId: order.customerId, data: { source: intake ? "LANDING_PAGE" : "INTERNAL" } }, session);
     return order;
   });
 }
@@ -391,7 +462,7 @@ export async function editOrder(id, input, actor = "admin") {
       data.payment.amountCollected = collected;
       const before = current.toObject();
       Object.assign(current, data);
-      if (!current.tracking && data.items.some(i => i.business === 'LOGIX' && i.type === 'PRODUCT') && !before.items.some(i => i.business === 'LOGIX' && i.type === 'PRODUCT')) {
+      if (currentIsLegacy() && !current.tracking && legacyProductionItems(data.items) && !legacyProductionItems(before.items)) {
         current.tracking = COURIER_STAGES.includes(current.status)
           ? { stage: 'LEGACY_UNINITIALIZED', courierOwned: true }
           : { stage: 'PREPARING', stageEnteredAt: new Date(), initializedAt: new Date() };
@@ -545,16 +616,27 @@ export async function refundOrder(id, input, actor = "admin") {
     const previous = cents(order.refundedAmount || 0);
     const amount = cents(input.amount);
     assert(amount <= paid - previous, "Refund cannot exceed received money after previous refunds.", 409);
-    const allocation = input.allocation || (order.businessType === "PARTNERSHIP" ? null : order.businessType.replace("_ONLY", ""));
-    assert(["LOGIX", "TAMQO", "WHOLE"].includes(allocation), "Choose a refund allocation.");
-    assert(allocation === "WHOLE" || order.items.some((i) => i.business === allocation),
-      "Refund allocation must belong to this order.");
-    const logixShare = order.productRevenue > 0 ? order.logixRevenue / order.productRevenue :
-      order.items.filter((i) => i.business === "LOGIX").length / order.items.length;
-    const logixCents = allocation === "LOGIX" ? amount : allocation === "TAMQO" ? 0 :
-      Math.round(amount * logixShare);
-    const allocations = { LOGIX: (logixCents / 100), TAMQO: ((amount - logixCents) / 100) };
-    order.refunds.push({ amount: amount / 100, allocations, note: input.note || "",
+    const legacyOrder = ["LOGIX_ONLY", "TAMQO_ONLY", "PARTNERSHIP"].includes(order.businessType);
+    let allocations, brandAllocations;
+    if (legacyOrder) {
+      const allocation = input.allocation || (order.businessType === "PARTNERSHIP" ? null : order.businessType.replace("_ONLY", ""));
+      assert(["LOGIX", "TAMQO", "WHOLE"].includes(allocation), "Choose a refund allocation.");
+      assert(allocation === "WHOLE" || order.items.some((i) => i.business === allocation),
+        "Refund allocation must belong to this order.");
+      const logixShare = order.productRevenue > 0 ? order.logixRevenue / order.productRevenue :
+        order.items.filter((i) => i.business === "LOGIX").length / order.items.length;
+      const logixCents = allocation === "LOGIX" ? amount : allocation === "TAMQO" ? 0 :
+        Math.round(amount * logixShare);
+      allocations = { LOGIX: (logixCents / 100), TAMQO: ((amount - logixCents) / 100) };
+      brandAllocations = Object.entries(allocations).filter(([, v]) => v > 0).map(([brandCode, value]) => ({ brandCode, amount: value }));
+    } else {
+      const brands = order.brandCodes || [];
+      const allocation = input.allocation || (brands.length === 1 ? brands[0] : null);
+      assert(allocation === "WHOLE" || brands.includes(allocation), "Choose a refund allocation.");
+      brandAllocations = splitCents(amount, allocation === "WHOLE" ? order.revenueAllocations : [{ brandCode: allocation, amount: 1 }]);
+      allocations = { LOGIX: 0, TAMQO: 0 };
+    }
+    order.refunds.push({ amount: amount / 100, allocations, brandAllocations, note: input.note || "",
       createdAt: new Date(), createdBy: typeof actor === "object" ? actor : undefined });
     order.refundedAmount = (previous + amount) / 100;
     order.lastUpdatedBy = typeof actor === "object" ? actor : order.lastUpdatedBy;
@@ -562,11 +644,25 @@ export async function refundOrder(id, input, actor = "admin") {
     await order.save({ session });
     await OrderEvent.create([{ orderId: id, kind: "REFUND", type: "ORDER_REFUND", actor,
       message: `Refunded ${round(input.amount)} DA`,
-      data: { amount: amount / 100, allocations, note: input.note || "" } }], { session });
+      data: { amount: amount / 100, allocations, brandAllocations, note: input.note || "" } }], { session });
+    await publishEvent("order.refunded", { orderId: order._id, data: { amount: amount / 100 } }, session);
     await audit(actor, "ORDER_REFUND", "Order", id, order.businessType,
       { amount: amount / 100, allocations, note: input.note || "" }, session);
     return order;
   });
+}
+// Splits an amount (in cents) proportionally to weights, exactly: the
+// largest-remainder method assigns every cent once.
+export function splitCents(totalCents, weights) {
+  const valid = (weights || []).filter((w) => w.amount > 0);
+  const sum = valid.reduce((s, w) => s + w.amount, 0);
+  if (!valid.length || !sum) return [];
+  const raw = valid.map((w) => ({ brandCode: w.brandCode, exact: (totalCents * w.amount) / sum }));
+  const floors = raw.map((r) => ({ ...r, cents: Math.floor(r.exact) }));
+  let left = totalCents - floors.reduce((s, r) => s + r.cents, 0);
+  for (const r of [...floors].sort((a, b) => (b.exact - b.cents) - (a.exact - a.cents)))
+    if (left-- > 0) r.cents++;
+  return floors.filter((r) => r.cents > 0).map((r) => ({ brandCode: r.brandCode, amount: r.cents / 100 }));
 }
 export async function transition(id, to, actor = "admin", sessionOverride, { confirmation = false } = {}) {
   const run = async (session) => {
