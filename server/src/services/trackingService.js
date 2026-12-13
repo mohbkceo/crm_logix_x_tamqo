@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { scopedKey } from "../core/tenancy/context.js";
 import { Order, Shipment } from "../models/index.js";
 import { DeliveryAgency } from "../models/delivery.js";
 import { User, audit } from "../models/security.js";
@@ -613,7 +614,7 @@ function contact(user, permitted) {
 }
 export async function presentOrders(user, orders) {
   const permitted = can(user, P["tracking.contacts"].view);
-  const settings = await TrackingSetting.findById("tracking").lean();
+  const settings = await TrackingSetting.findById(scopedKey("tracking")).lean();
   const ids = orders
     .flatMap((o) => [
       o.createdBy?.userId,

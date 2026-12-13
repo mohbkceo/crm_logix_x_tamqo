@@ -22,8 +22,12 @@ import { pagination, objectId, escapeRegex } from "../services/filters.js";
 import { transaction } from "../services/orderService.js";
 import { OPERATIONAL_ROLES } from '../../../shared/tracking.js';
 import { validateWhatsApp, validateOperationalRoles } from '../services/profileService.js';
+import { legacyWorkspaceOnly } from "../core/tenancy/middleware.js";
 export const securityRoutes = Router();
 const r = securityRoutes;
+// Global employee accounts and the registration key belong to the legacy
+// workspace. Other organizations manage their members under /api/org.
+r.use(["/users", "/settings/registration"], legacyWorkspaceOnly);
 const superOnly = (req, _res, next) => {
   assert(req.user.role === "SUPER_ADMIN", "Super Admin required", 403);
   next();

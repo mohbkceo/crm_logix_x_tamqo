@@ -8,6 +8,9 @@ import {
 } from "./telegramSettings.js";
 import { handleCommand } from "./telegramCommandHandler.js";
 import { handleCallback } from "./telegramCallbackHandler.js";
+import mongoose from "mongoose";
+import { withOrganization, runUnscoped } from "../../../core/tenancy/context.js";
+import { TelegramSetting } from "../../../models/telegram.js";
 
 const LOCK_MS = 60000;
 // The worker registers its wake-up here at startup (no-op in tests/CLI).
@@ -67,7 +70,20 @@ export function createTelegramWebhookRouter({ onAccepted } = {}) {
       legacyHeaders: false,
     }),
   );
-  router.post("/", express.json({ limit: "1mb" }), async (req, res) => {
+  // "/" is the legacy workspace's bot; "/:organizationId" any other
+  // organization's bot. The secret header is verified against that
+  // organization's setting only.
+  router.post(["/", "/:organizationId"], express.json({ limit: "1mb" }), async (req, res) => {
+    const organizationId = req.params.organizationId;
+    if (organizationId !== undefined && !mongoose.isValidObjectId(organizationId))
+      return res.status(404).json({ ok: false });
+    return withOrganization(organizationId, () => acceptUpdate(req, res, onAccepted));
+  });
+  router.use((_error, _req, res, _next) => res.status(400).json({ ok: false }));
+  return router;
+}
+
+async function acceptUpdate(req, res, onAccepted) {
     res.setHeader("Cache-Control", "no-store");
     const setting = await loadSetting({ withSecrets: true }).catch(() => null);
     if (!setting) return res.status(503).json({ ok: false });
@@ -90,9 +106,6 @@ export function createTelegramWebhookRouter({ onAccepted } = {}) {
     }
     res.json({ ok: true });
     onAccepted?.();
-  });
-  router.use((_error, _req, res, _next) => res.status(400).json({ ok: false }));
-  return router;
 }
 
 export async function claimUpdate(now = new Date()) {
@@ -121,7 +134,19 @@ export async function processUpdate(update, { setting, client }) {
   }
 }
 
+// Processes the inbox of every organization with an enabled bot, each inside
+// its own organization context.
 export async function runUpdateBatch({ limit = 25 } = {}) {
+  const organizations = await runUnscoped(() =>
+    TelegramSetting.find({ enabled: true }).select("organizationId").lean(),
+  );
+  let processed = 0;
+  for (const { organizationId } of organizations)
+    processed += await withOrganization(organizationId, () => runOrganizationUpdates({ limit }));
+  return processed;
+}
+
+async function runOrganizationUpdates({ limit }) {
   const setting = await loadSetting({ withSecrets: true });
   if (!setting.enabled) return 0;
   const client = clientFor(setting);

@@ -1,8 +1,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { withOrganization } from "../../core/tenancy/context.js";
 import { z } from "zod";
 import { Order, Wilaya } from "../../models/index.js";
 import { DeliveryAgency, DeliveryRate } from "../../models/delivery.js";
-import { MetaSecret, MetaWorkspace } from "../../models/meta.js";
+import { MetaSecret, MetaWorkspace, workspaceBrand } from "../../models/meta.js";
 import { AppError, assert } from "../../errors.js";
 import { encryptCredentials, decryptCredentials } from "../delivery/credentials.js";
 import { normalizePhone, round } from "../../domain/order.js";
@@ -123,7 +124,16 @@ export const intakeBody = z.object({
 const fieldError = (errors) => Object.assign(new AppError("Invalid order request.", 422, "INTAKE_INVALID"), { errors });
 
 // Creates (or returns) the canonical ERP order for one landing-page request.
-export async function createIntakeOrder({ workspace, page }, rawBody, idempotencyKey, { pinned } = {}) {
+// Canonical intake entry point: runs inside the organization that owns the
+// landing page, resolved from the authenticated page record (never from the
+// request body).
+export function createIntakeOrder(found, rawBody, idempotencyKey, options) {
+  return withOrganization(found.workspace.organizationId, () =>
+    createIntakeOrderInOrganization(found, rawBody, idempotencyKey, options),
+  );
+}
+
+async function createIntakeOrderInOrganization({ workspace, page }, rawBody, idempotencyKey, { pinned } = {}) {
   assert(/^[a-f\d-]{36}$/i.test(idempotencyKey || ""), "Idempotency-Key must be a UUID.", 400);
   let body;
   try {
@@ -152,7 +162,7 @@ export async function createIntakeOrder({ workspace, page }, rawBody, idempotenc
   const previous = await replay();
   if (previous) return previous;
 
-  const business = workspace._id;
+  const business = workspaceBrand(workspace);
   let phone;
   try {
     phone = normalizePhone(body.customer.phone);

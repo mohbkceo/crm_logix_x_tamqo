@@ -9,6 +9,8 @@ import {
   decryptCredentials,
 } from "../../delivery/credentials.js";
 import { AppError } from "../../../errors.js";
+import { scopedKey, activeOrganizationId } from "../../../core/tenancy/context.js";
+import { isLegacyOrganization } from "../../../core/tenancy/legacy.js";
 import {
   telegramClient,
   TelegramError,
@@ -41,10 +43,13 @@ export const BOT_COMMANDS = [
   ["bot_status", "Integration health (administrators)"],
 ].map(([command, description]) => ({ command, description }));
 
+// One bot connection per organization; the legacy workspace keeps the
+// historical "telegram" document.
 export async function loadSetting({ withSecrets = false } = {}) {
-  const query = TelegramSetting.findById(SETTING_ID);
+  const id = scopedKey(SETTING_ID);
+  const query = TelegramSetting.findById(id);
   if (withSecrets) query.select("+encryptedToken +webhookSecretHash");
-  return (await query) || new TelegramSetting({ _id: SETTING_ID });
+  return (await query) || new TelegramSetting({ _id: id });
 }
 
 export function webhookBaseUrl() {
@@ -52,7 +57,15 @@ export function webhookBaseUrl() {
     process.env.TELEGRAM_WEBHOOK_BASE_URL || config.clientUrl || "",
   ).replace(/\/+$/, "");
 }
-export const webhookUrl = () => webhookBaseUrl() + WEBHOOK_PATH;
+// The legacy workspace keeps its existing webhook URL; every other
+// organization's bot posts to its own path.
+export function webhookUrl(organizationId = activeOrganizationId()) {
+  return (
+    webhookBaseUrl() +
+    WEBHOOK_PATH +
+    (!organizationId || isLegacyOrganization(organizationId) ? "" : `/${organizationId}`)
+  );
+}
 
 // Reuses DELIVERY_CREDENTIALS_ENCRYPTION_KEY and its AES-256-GCM format.
 export function encryptToken(token) {

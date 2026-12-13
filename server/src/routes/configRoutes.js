@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { scopedKey } from "../core/tenancy/context.js";
 import { z } from "zod";
 import { configModels, OrderSource, SettingLock } from "../models/index.js";
 import { transaction } from "../services/orderService.js";
@@ -167,7 +168,7 @@ async function saveConfig(req, id) {
   return transaction(async (session) => {
     if (resource === "sources")
       await SettingLock.findOneAndUpdate(
-        { _id: "default-source" },
+        { _id: scopedKey("default-source") },
         { $inc: { version: 1 } },
         { upsert: true, session },
       );

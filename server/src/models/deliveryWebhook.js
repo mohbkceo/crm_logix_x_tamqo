@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { tenantScoped } from "../core/tenancy/plugin.js";
 const { Schema } = mongoose;
 
 export const WEBHOOK_STATUSES = [
@@ -58,6 +59,7 @@ const schema = new Schema(
   },
   { timestamps: true, bufferCommands: false },
 );
+schema.plugin(tenantScoped);
 schema.index({ provider: 1, destinationId: 1, eventId: 1 }, { unique: true });
 schema.index({
   destinationId: 1,

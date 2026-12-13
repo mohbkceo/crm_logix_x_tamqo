@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { actorSchema } from "./security.js";
+import { scoped, tenantScoped } from "../core/tenancy/plugin.js";
 import { BUSINESS_TYPES } from "../constants.js";
 const { Schema } = mongoose;
 
@@ -27,7 +28,7 @@ const destinationSchema = new Schema(
 // secret is stored only as a SHA-256 digest.
 export const TelegramSetting = mongoose.model(
   "TelegramSetting",
-  new Schema(
+  scoped(new Schema(
     {
       _id: { type: String, default: "telegram" },
       enabled: { type: Boolean, default: false },
@@ -56,7 +57,7 @@ export const TelegramSetting = mongoose.model(
       updatedBy: actorSchema,
     },
     { timestamps: true, optimisticConcurrency: true },
-  ),
+  )),
 );
 
 const deliverySchema = new Schema(
@@ -114,6 +115,7 @@ const outboxSchema = new Schema(
   },
   { timestamps: true },
 );
+outboxSchema.plugin(tenantScoped);
 outboxSchema.index({ status: 1, nextAttemptAt: 1 });
 outboxSchema.index({ status: 1, waitUntil: 1 });
 outboxSchema.index({ orderId: 1 });
@@ -128,7 +130,8 @@ export const terminalOutboxExpiry = () => new Date(Date.now() + 30 * DAY);
 // the worker. update_id uniqueness deduplicates redeliveries.
 const updateSchema = new Schema(
   {
-    updateId: { type: Number, required: true, unique: true },
+    // update_id is unique per bot; one bot per organization.
+    updateId: { type: Number, required: true },
     kind: { type: String, enum: ["message", "callback_query", "other"] },
     payload: Schema.Types.Mixed,
     status: {
@@ -144,6 +147,8 @@ const updateSchema = new Schema(
   },
   { timestamps: true },
 );
+updateSchema.plugin(tenantScoped);
+updateSchema.index({ organizationId: 1, updateId: 1 }, { unique: true });
 updateSchema.index({ status: 1, createdAt: 1 });
 updateSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 export const TelegramUpdate = mongoose.model("TelegramUpdate", updateSchema);
@@ -159,6 +164,7 @@ const linkSchema = new Schema(
   },
   { timestamps: true },
 );
+linkSchema.plugin(tenantScoped);
 linkSchema.index({ userId: 1 });
 // Keep expired rows briefly for audit clarity, then let MongoDB remove them.
 linkSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 });

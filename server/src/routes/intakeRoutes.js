@@ -10,6 +10,8 @@ import {
   publicIntakeConfig,
 } from "../services/intake/intakeService.js";
 import { verifyShopifyWebhook } from "../services/shopify/shopifySync.js";
+import { withOrganization } from "../core/tenancy/context.js";
+import { LEGACY_ORGANIZATION_ID } from "../core/tenancy/legacy.js";
 
 // Landing-page servers only. Mounted before CORS, JSON parsing, the browser
 // Origin check and CRM authentication: requests are authenticated by HMAC.
@@ -60,6 +62,8 @@ intakeRoutes.use((error, req, res, _next) => {
 // Shopify webhooks: HMAC over the raw body; each delivery processed once.
 // The ERP never writes back to Shopify here, so no sync loop is possible.
 export const shopifyWebhookRoutes = Router();
+// The environment-configured Shopify store belongs to the legacy workspace.
+shopifyWebhookRoutes.use((_req, _res, next) => withOrganization(LEGACY_ORGANIZATION_ID, next));
 shopifyWebhookRoutes.post("/", express.raw({ type: "*/*", limit: "1mb" }), async (req, res) => {
   if (!verifyShopifyWebhook(req.body, req.get("X-Shopify-Hmac-SHA256")))
     return res.status(401).json({ code: "UNAUTHORIZED" });

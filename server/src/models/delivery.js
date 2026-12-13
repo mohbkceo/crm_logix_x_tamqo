@@ -1,15 +1,17 @@
 import mongoose from "mongoose";
 import { actorSchema } from "./security.js";
+import { scoped, tenantScoped } from "../core/tenancy/plugin.js";
 const { Schema } = mongoose;
 export const DeliveryAgency = mongoose.model(
   "DeliveryAgency",
-  new Schema(
+  scoped(new Schema(
     {
       name: { type: String, required: true },
-      code: { type: String, required: true, unique: true },
+      code: { type: String, required: true },
       active: { type: Boolean, default: true, index: true },
+      // Brand codes served by the agency (LOGIX/TAMQO in the legacy workspace).
       businesses: {
-        type: [{ type: String, enum: ["LOGIX", "TAMQO"] }],
+        type: [{ type: String, uppercase: true }],
         validate: (v) => v.length > 0,
         index: true,
       },
@@ -36,7 +38,7 @@ export const DeliveryAgency = mongoose.model(
       createdBy: actorSchema,
     },
     { timestamps: true, optimisticConcurrency: true },
-  ),
+  ).index({ organizationId: 1, code: 1 }, { unique: true })),
 );
 const rate = new Schema(
   {
@@ -52,6 +54,7 @@ const rate = new Schema(
   },
   { timestamps: true },
 );
+rate.plugin(tenantScoped);
 rate.index({ agencyId: 1, wilayaId: 1 }, { unique: true });
 export const DeliveryRate = mongoose.model("DeliveryRate", rate);
 
@@ -139,6 +142,7 @@ const syncItemSchema = new Schema(
   },
   { versionKey: false },
 );
+syncItemSchema.plugin(tenantScoped);
 syncItemSchema.index({ runId: 1, createdAt: 1 });
 syncItemSchema.index({ orderId: 1, createdAt: -1 });
 export const DeliverySyncItem = mongoose.model(

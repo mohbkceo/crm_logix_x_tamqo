@@ -1,5 +1,7 @@
 export const BUSINESS = ["TAMQO", "LOGIX"];
-export const BUSINESS_TYPES = ["TAMQO_ONLY", "LOGIX_ONLY", "PARTNERSHIP"];
+export const BUSINESS_TYPES = ["TAMQO_ONLY", "LOGIX_ONLY", "PARTNERSHIP", "SINGLE_BRAND", "MULTI_BRAND"];
+// Legacy classifications of the Logix × Tamqo workspace.
+export const LEGACY_BUSINESS_TYPES = ["TAMQO_ONLY", "LOGIX_ONLY", "PARTNERSHIP"];
 export const STATUSES = [
   "NEW",
   "CONFIRMED",

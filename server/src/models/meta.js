@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { BUSINESSES } from "../../../shared/permissions.js";
+import { scoped, tenantScoped } from "../core/tenancy/plugin.js";
 
 const { Schema } = mongoose;
 
@@ -82,7 +82,11 @@ const pageSchema = new Schema({
 
 const schema = new Schema(
   {
-    _id: { type: String, enum: BUSINESSES },
+    // One workspace per brand. The legacy brands keep their historical keys
+    // (LOGIX, TAMQO); other organizations use "<BRAND>:<organizationId>".
+    _id: { type: String },
+    // Brand code of the workspace (absent on legacy records: _id is the code).
+    brandCode: { type: String, uppercase: true },
     profiles: [profileSchema],
     pages: [pageSchema],
     credential: { type: String, select: false },
@@ -110,21 +114,26 @@ const schema = new Schema(
 );
 schema.index({ "pages._id": 1 });
 schema.index({ "profiles._id": 1 });
+schema.plugin(tenantScoped);
 export const MetaWorkspace = mongoose.model("MetaWorkspace", schema);
+// Brand code of a Meta workspace document.
+export const workspaceBrand = (workspace) => workspace?.brandCode || workspace?._id;
 
 // Encrypted secrets keyed by the owning profile or page id.
 // kind CAPI_TOKEN: a profile's Conversions API token.
 // kind INTAKE_SECRET: a landing page's server-to-server signing secret.
 export const MetaSecret = mongoose.model(
   "MetaSecret",
-  new Schema(
-    {
-      _id: String,
-      kind: { type: String, enum: ["CAPI_TOKEN", "INTAKE_SECRET"], required: true },
-      business: String,
-      encrypted: { type: String, required: true },
-    },
-    { timestamps: true },
+  scoped(
+    new Schema(
+      {
+        _id: String,
+        kind: { type: String, enum: ["CAPI_TOKEN", "INTAKE_SECRET"], required: true },
+        business: String,
+        encrypted: { type: String, required: true },
+      },
+      { timestamps: true },
+    ),
   ),
 );
 
@@ -166,6 +175,7 @@ const eventSchema = new Schema(
   },
   { timestamps: true },
 );
+eventSchema.plugin(tenantScoped);
 eventSchema.index({ state: 1, nextAttemptAt: 1 });
 eventSchema.index({ orderId: 1 });
 eventSchema.index({ business: 1, createdAt: -1 });
@@ -174,7 +184,7 @@ export const MetaEvent = mongoose.model("MetaEvent", eventSchema);
 // Shopify webhook deliveries already processed (X-Shopify-Webhook-Id).
 export const ShopifyWebhookDelivery = mongoose.model(
   "ShopifyWebhookDelivery",
-  new Schema(
+  scoped(new Schema(
     {
       _id: String,
       topic: String,
@@ -182,5 +192,5 @@ export const ShopifyWebhookDelivery = mongoose.model(
       expiresAt: { type: Date, default: () => new Date(Date.now() + 30 * 86400000) },
     },
     { timestamps: true },
-  ).index({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+  ).index({ expiresAt: 1 }, { expireAfterSeconds: 0 })),
 );

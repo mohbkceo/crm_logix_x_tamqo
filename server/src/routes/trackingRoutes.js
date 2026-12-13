@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { scopedKey } from "../core/tenancy/context.js";
 import { z } from "zod";
 import { P, can, requirePermission } from "../authorization.js";
 import { assert } from "../errors.js";
@@ -127,7 +128,7 @@ router.get(
   requirePermission(P["tracking.settings"].manage),
   async (_req, res) =>
     res.json(
-      (await TrackingSetting.findById("tracking")) || new TrackingSetting(),
+      (await TrackingSetting.findById(scopedKey("tracking"))) || new TrackingSetting({ _id: scopedKey("tracking") }),
     ),
 );
 router.patch(
@@ -160,8 +161,8 @@ router.patch(
     );
     const saved = await transaction(async (session) => {
       const s =
-        (await TrackingSetting.findById("tracking").session(session)) ||
-        new TrackingSetting();
+        (await TrackingSetting.findById(scopedKey("tracking")).session(session)) ||
+        new TrackingSetting({ _id: scopedKey("tracking") });
       assert(
         (s.__v || 0) === data.expectedRevision,
         "Settings changed. Reload.",

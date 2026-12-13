@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { withOrganization } from "../../core/tenancy/context.js";
 import { MetaEvent, MetaSecret, MetaWorkspace } from "../../models/meta.js";
 import { Order } from "../../models/index.js";
 import { decryptCredentials } from "../delivery/credentials.js";
@@ -279,7 +280,9 @@ export async function runMetaBatch({ limit = 10 } = {}) {
   for (; processed < limit; processed++) {
     const event = await claimEvent(new Date());
     if (!event) break;
-    await deliverEvent(event);
+    // Delivered inside the organization that owns the event: the dataset
+    // and token come from that organization's frozen tracking profile.
+    await withOrganization(event.organizationId, () => deliverEvent(event));
   }
   // Data retention: customer matching keys are removed after the window.
   await Order.updateMany(

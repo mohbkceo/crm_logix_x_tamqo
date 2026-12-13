@@ -1,9 +1,11 @@
 import mongoose from "mongoose";
 import { actorSchema } from "./security.js";
+import { tenantScoped } from "../core/tenancy/plugin.js";
+import { orderWorkflowSchema } from "../modules/workflows/model.js";
+import { PRODUCT_TYPES } from "../../../shared/workflows.js";
 import { trackingSchema, imageSchema } from './tracking.js';
 import { CONFIRMATION_STATUSES } from "../../../shared/confirmation.js";
 import {
-  BUSINESS,
   BUSINESS_TYPES,
   STATUSES,
   PAYMENT_METHODS,
@@ -11,16 +13,23 @@ import {
 } from "../constants.js";
 const { Schema } = mongoose;
 const money = { type: Number, required: true, min: 0 };
+// Brand code of an organization brand. The legacy workspace's brands are
+// LOGIX and TAMQO, so every historical value stays valid; routes validate
+// codes against the organization's brands.
+const brandCode = { type: String, uppercase: true, trim: true, maxlength: 30, required: true };
 const ref = (name) => ({
   type: Schema.Types.ObjectId,
   ref: name,
   required: true,
 });
+// Every model created here is organization-owned: the tenant plugin adds the
+// immutable organizationId and scopes every query to the active organization.
 const create = (name, fields, indexes = []) => {
   const s = new Schema(fields, {
     timestamps: true,
     optimisticConcurrency: true,
   });
+  s.plugin(tenantScoped);
   for (const [key, options] of indexes) s.index(key, options);
   return mongoose.model(name, s);
 };
@@ -45,42 +54,49 @@ export const OrderSource = create(
   },
   [
     [
-      { isDefault: 1 },
+      { organizationId: 1, isDefault: 1 },
       { unique: true, partialFilterExpression: { isDefault: true } },
     ],
   ],
 );
-export const Wilaya = create("Wilaya", {
-  agencyId: { type: String, required: true, unique: true },
-  name: { type: String, required: true },
-  homeShippingPrice: money,
-  deskShippingPrice: money,
-  active: { type: Boolean, default: true },
-});
+export const Wilaya = create(
+  "Wilaya",
+  {
+    agencyId: { type: String, required: true },
+    name: { type: String, required: true },
+    homeShippingPrice: money,
+    deskShippingPrice: money,
+    active: { type: Boolean, default: true },
+  },
+  [[{ organizationId: 1, agencyId: 1 }, { unique: true }]],
+);
 export const ExpenseCategory = create(
   "ExpenseCategory",
   {
-    business: { type: String, enum: BUSINESS, required: true },
+    business: brandCode,
     name: { type: String, required: true },
     active: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
   },
-  [[{ business: 1, name: 1 }, { unique: true }]],
+  [[{ organizationId: 1, business: 1, name: 1 }, { unique: true }]],
 );
 export const Customer = create(
   "Customer",
   {
     name: { type: String, required: true },
     phoneA: { type: String, required: true },
-    normalizedPhone: { type: String, unique: true, required: true },
+    normalizedPhone: { type: String, required: true },
     phoneB: String,
     normalizedPhoneB: String,
   },
-  [[{ name: 1 }, {}]],
+  [
+    [{ name: 1 }, {}],
+    [{ organizationId: 1, normalizedPhone: 1 }, { unique: true }],
+  ],
 );
 const itemSchema = new Schema(
   {
-    business: { type: String, enum: BUSINESS, required: true },
+    business: brandCode,
     type: { type: String, enum: ["PLAN", "PRODUCT"], required: true },
     catalogItemId: { type: Schema.Types.ObjectId, required: true },
     name: { type: String, required: true },
@@ -90,6 +106,13 @@ const itemSchema = new Schema(
     durationDays: Number,
     isRenewal: { type: Boolean, default: false },
     specifications: { type: String, maxlength: 1000, default: '' },
+    // Universal catalog snapshot (absent on legacy items: Logix products are
+    // customized physical products, Tamqo plans are subscriptions).
+    productType: { type: String, enum: PRODUCT_TYPES },
+    sku: String,
+    unitCost: { type: Number, min: 0 },
+    requiresShipping: Boolean,
+    requiresProduction: Boolean,
   },
   { _id: false },
 );
@@ -107,7 +130,7 @@ export const ImportMapping = create(
     createdBy: { type: actorSchema, immutable: true },
     updatedBy: actorSchema,
   },
-  [[{ normalizedValue: 1 }, { unique: true }]],
+  [[{ organizationId: 1, normalizedValue: 1 }, { unique: true }]],
 );
 const historySchema = new Schema(
   {
@@ -226,6 +249,10 @@ const shopifySchema = new Schema(
   },
   { _id: false },
 );
+function shippingRequired() {
+  const order = typeof this.ownerDocument === "function" ? this.ownerDocument() : this;
+  return order?.requiresShipping !== false;
+}
 export const Order = create(
   "Order",
   {
@@ -245,8 +272,11 @@ export const Order = create(
       normalizedPhone: String,
       normalizedPhoneB: String,
     },
+    // False when no item needs shipping (digital products, services,
+    // subscriptions). Absent on legacy orders, which always ship.
+    requiresShipping: Boolean,
     location: {
-      wilayaId: ref("Wilaya"),
+      wilayaId: { ...ref("Wilaya"), required: shippingRequired },
       wilayaName: String,
       agencyId: String,
       commune: String,
@@ -260,6 +290,15 @@ export const Order = create(
     items: { type: [itemSchema], required: true },
     tamqoRevenue: money,
     logixRevenue: money,
+    // Generalized revenue: one allocation per brand. Product revenue of the
+    // order equals the sum of allocations; delivery is never allocated here.
+    brandCodes: [{ type: String, uppercase: true }],
+    revenueAllocations: [
+      new Schema(
+        { brandCode: { type: String, uppercase: true }, amount: Number },
+        { _id: false },
+      ),
+    ],
     productRevenue: money,
     deliveryCharged: money,
     totalOrderValue: money,
@@ -267,7 +306,7 @@ export const Order = create(
       agencyId: { type: Schema.Types.ObjectId, ref: "DeliveryAgency" },
       agencyName: String,
       charged: Number,
-      type: { type: String, enum: DELIVERY_TYPES, required: true },
+      type: { type: String, enum: DELIVERY_TYPES, required: shippingRequired },
       exchange: Boolean,
       // ABEX pickup office chosen for a stop-desk order. Optional: when it is
       // absent the integration resolves the office from the commune.
@@ -281,6 +320,13 @@ export const Order = create(
       amountCollected: { type: Number, default: 0, min: 0 },
     },
     tamqoActivatedAt: Date,
+    // Configurable workflow state (organizations other than the legacy
+    // workspace, whose production engine stays in `tracking`).
+    workflow: { type: orderWorkflowSchema, default: undefined },
+    fulfillmentStatus: {
+      type: String,
+      enum: ["UNFULFILLED", "IN_PROGRESS", "READY", "SHIPPED", "FULFILLED", "CANCELLED", "RETURNED"],
+    },
     acquisition: { type: acquisitionSchema, default: undefined },
     confirmation: { type: confirmationSchema, default: undefined },
     shopify: { type: shopifySchema, default: undefined },
@@ -324,8 +370,10 @@ export const Order = create(
     [{ "location.commune": 1 }, {}],
     [{ "items.business": 1, createdAt: -1 }, {}],
     [{ "items.catalogItemId": 1 }, {}],
+    [{ organizationId: 1, brandCodes: 1, createdAt: -1 }, {}],
+    [{ organizationId: 1, "workflow.stage": 1, createdAt: -1 }, { partialFilterExpression: { "workflow.stage": { $exists: true } } }],
     [{ importBatchId: 1 }, { sparse: true }],
-    [{ importFingerprint: 1 }, { unique: true, sparse: true }],
+    [{ organizationId: 1, importFingerprint: 1 }, { unique: true, partialFilterExpression: { importFingerprint: { $type: "string" } } }],
     [{ "acquisition.intakeKey": 1 }, { unique: true, partialFilterExpression: { "acquisition.intakeKey": { $type: "string" } } }],
     [{ "acquisition.channel": 1, createdAt: -1 }, { partialFilterExpression: { "acquisition.channel": { $exists: true } } }],
     [{ "confirmation.status": 1, createdAt: -1 }, { sparse: true }],
@@ -425,7 +473,7 @@ export const Shipment = create("Shipment", {
 export const Expense = create(
   "Expense",
   {
-    business: { type: String, enum: BUSINESS, required: true },
+    business: brandCode,
     title: { type: String, required: true },
     description: { type: String, default: "" },
     date: { type: Date, default: Date.now },
@@ -456,7 +504,7 @@ export const Expense = create(
     [{ "createdBy.userId": 1, date: -1 }, {}],
     [{ categoryId: 1 }, {}],
     [{ paymentMethod: 1 }, {}],
-    [{ sourceKey: 1 }, { unique: true, sparse: true }],
+    [{ organizationId: 1, sourceKey: 1 }, { unique: true, partialFilterExpression: { sourceKey: { $type: "string" } } }],
     [
       { sourceType: 1, sourceOrderId: 1, business: 1 },
       {
@@ -476,7 +524,7 @@ export const ImportBatch = create(
     fileType: { type: String, enum: ["xls", "xlsx"], required: true },
     fileHash: { type: String, required: true },
     importedBy: { type: actorSchema, required: true, immutable: true },
-    businesses: [{ type: String, enum: BUSINESS }],
+    businesses: [{ type: String, uppercase: true }],
     totalRows: { type: Number, required: true, min: 0 },
     importedRows: { type: Number, default: 0, min: 0 },
     updatedRows: { type: Number, default: 0, min: 0 },
@@ -517,7 +565,7 @@ export const Sale = create(
     address: { type: String, default: "", trim: true },
     amount: money,
     quantity: { type: Number, required: true, min: 1, default: 1 },
-    business: { type: String, enum: BUSINESS, required: true },
+    business: brandCode,
     catalogItemId: { type: Schema.Types.ObjectId, required: true },
     itemName: { type: String, required: true },
     saleDate: { type: Date, default: Date.now },

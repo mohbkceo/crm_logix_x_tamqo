@@ -1,13 +1,14 @@
 import { Router } from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { MetaWorkspace, MetaSecret, MetaEvent } from "../models/meta.js";
+import { MetaWorkspace, MetaSecret, MetaEvent, workspaceBrand } from "../models/meta.js";
+import { scopedKey } from "../core/tenancy/context.js";
 import { P, can, requireBusinesses } from "../authorization.js";
 import { audit } from "../models/security.js";
 import { assert } from "../errors.js";
 import { TelegramSetting } from "../models/telegram.js";
 import { OrderSource } from "../models/index.js";
-import { catalogModelFor } from "../services/catalogService.js";
+import { catalogModelFor, catalogFilter } from "../services/catalogService.js";
 import { issueIntakeSecret } from "../services/intake/intakeService.js";
 import { shopifyConfigured } from "../services/shopify/shopifySync.js";
 import { postEvents, profileToken, retryEvent, recordCapiHealth, DEFAULT_GRAPH_VERSION } from "../services/meta/metaEvents.js";
@@ -109,6 +110,9 @@ const allow = (req, area) =>
 metaRoutes.use((req, res, next) => {
   allow(req, "view");
   requireBusinesses(req.user, [req.params.business]);
+  // One Meta workspace per brand: the legacy brands keep their historical
+  // document keys, other organizations' brands are keyed per organization.
+  req.workspaceId = scopedKey(req.params.business);
   res.set("Cache-Control", "no-store");
   next();
 });
@@ -132,7 +136,7 @@ async function diagnostics(doc) {
   if (!profiles.length) return {};
   const [accepted, failed] = await Promise.all(["ACCEPTED", "FAILED"].map((state) =>
     MetaEvent.aggregate([
-      { $match: { business: doc._id, state } },
+      { $match: { business: workspaceBrand(doc), state } },
       { $sort: { updatedAt: -1 } },
       { $group: { _id: "$profileId", at: { $first: "$updatedAt" }, error: { $first: "$lastError" }, count: { $sum: 1 } } },
     ])));
@@ -172,10 +176,10 @@ async function diagnostics(doc) {
 
 metaRoutes.get("/", async (req, res) => {
   const [doc, telegram, sources, products] = await Promise.all([
-    MetaWorkspace.findById(req.params.business),
+    MetaWorkspace.findById(req.workspaceId),
     TelegramSetting.findById("telegram").select("destinations._id destinations.name destinations.enabled").lean(),
     OrderSource.find({ active: true }).select("name isDefault").sort({ sortOrder: 1, name: 1 }).lean(),
-    catalogModelFor(req.params.business).find({ active: true }).select("name price").sort({ sortOrder: 1, name: 1 }).lean(),
+    catalogModelFor(req.params.business).find({ active: true, ...catalogFilter(req.params.business) }).select("name price").sort({ sortOrder: 1, name: 1 }).lean(),
   ]);
   res.json(view(doc, {
     options: {
@@ -200,8 +204,8 @@ metaRoutes.get("/", async (req, res) => {
 
 async function editable(req) {
   const doc =
-    (await MetaWorkspace.findById(req.params.business)) ||
-    new MetaWorkspace({ _id: req.params.business });
+    (await MetaWorkspace.findById(req.workspaceId)) ||
+    new MetaWorkspace({ _id: req.workspaceId, brandCode: req.params.business });
   assert(
     revision.parse(req.body.revision) === (doc.__v ?? -1),
     "Settings changed. Reload and try again.",
@@ -250,7 +254,7 @@ for (const [collection, schema] of [
       assert(new Set(data.products.map((m) => m.key)).size === data.products.length,
         "Each product key can be mapped once.");
       for (const m of data.products)
-        assert(await catalogModelFor(req.params.business).exists({ _id: m.catalogItemId }),
+        assert(await catalogModelFor(req.params.business).exists({ _id: m.catalogItemId, ...catalogFilter(req.params.business) }),
           "Map each product to an ERP catalog item of this business.");
       assert(!data.sourceId || await OrderSource.exists({ _id: data.sourceId }), "Choose an order source.");
       assert(!data.intakeEnabled || data.products.length, "Map at least one product before enabling order intake.");
@@ -320,7 +324,7 @@ async function tokenFor(business) {
 metaRoutes.get("/accounts", async (req, res) => {
   allow(req, "profiles");
   res.json(
-    await metaRequest(await tokenFor(req.params.business), "me/adaccounts", {
+    await metaRequest(await tokenFor(req.workspaceId), "me/adaccounts", {
       after: z.string().max(4096).optional().parse(req.query.after),
     }),
   );
@@ -331,7 +335,7 @@ metaRoutes
     allow(req, "profiles");
     const edge = "act_" + accountId.parse(req.params.accountId) + "/adspixels";
     res.json(
-      await metaRequest(await tokenFor(req.params.business), edge, {
+      await metaRequest(await tokenFor(req.workspaceId), edge, {
         after: z.string().max(4096).optional().parse(req.query.after),
       }),
     );
@@ -340,7 +344,7 @@ metaRoutes
     allow(req, "profiles");
     const account = accountId.parse(req.params.accountId);
     const pixel = await metaRequest(
-      await tokenFor(req.params.business),
+      await tokenFor(req.workspaceId),
       "act_" + account + "/adspixels",
       { name: name.parse(req.body.name) },
     );
@@ -369,7 +373,7 @@ metaRoutes.put("/profiles/:profileId/token", async (req, res) => {
   if (token) {
     await MetaSecret.updateOne(
       { _id: String(item._id) },
-      { $set: { kind: "CAPI_TOKEN", business: doc._id, encrypted: encryptCredentials({ token }) } },
+      { $set: { kind: "CAPI_TOKEN", business: workspaceBrand(doc), encrypted: encryptCredentials({ token }) } },
       { upsert: true },
     );
   } else await MetaSecret.deleteOne({ _id: String(item._id) });
@@ -404,7 +408,7 @@ const testHealth = (result) => result.ok && result.eventsReceived === 1
 
 metaRoutes.post("/profiles/:profileId/test", async (req, res) => {
   allow(req, "profiles");
-  const doc = await MetaWorkspace.findById(req.params.business);
+  const doc = await MetaWorkspace.findById(req.workspaceId);
   assert(doc, "Profile not found.", 404);
   const item = findProfile(doc, req.params.profileId);
   const token = await profileToken(item._id);
@@ -425,7 +429,7 @@ metaRoutes.post("/profiles/:profileId/test", async (req, res) => {
 // a Purchase, never an order's data. Meta keeps test events in the dataset.
 metaRoutes.post("/profiles/:profileId/test-event", async (req, res) => {
   allow(req, "events");
-  const doc = await MetaWorkspace.findById(req.params.business);
+  const doc = await MetaWorkspace.findById(req.workspaceId);
   assert(doc, "Profile not found.", 404);
   const item = findProfile(doc, req.params.profileId);
   assert(item.testEventCode, "Add a Meta Test Event Code to this profile first.", 409);
@@ -449,8 +453,8 @@ metaRoutes.post("/profiles/:profileId/test-event", async (req, res) => {
 // ad-account list, each profile's ad account, its insights and dataset.
 metaRoutes.post("/connection/test", async (req, res) => {
   allow(req, "profiles");
-  const doc = await MetaWorkspace.findById(req.params.business);
-  const token = await tokenFor(req.params.business);
+  const doc = await MetaWorkspace.findById(req.workspaceId);
+  const token = await tokenFor(req.workspaceId);
   const run = async (key, label, path) => {
     const r = await graphGet(token, path);
     return r.ok

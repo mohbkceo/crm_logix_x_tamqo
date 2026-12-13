@@ -5,7 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { Wilaya } from "../models/index.js";
 import { DeliveryAgency, DeliveryRate } from "../models/delivery.js";
-import { MetaWorkspace } from "../models/meta.js";
+import { MetaWorkspace, workspaceBrand } from "../models/meta.js";
 import { resolveCatalogItem } from "../services/catalogService.js";
 import { createIntakeOrder, publicIntakeConfig, trackingProfile } from "../services/intake/intakeService.js";
 import {
@@ -60,7 +60,7 @@ async function checkoutCatalog(def, workspace, page) {
     const price = {};
     for (const design of Object.keys(info.price)) {
       const mapping = (page.products || []).find((m) => m.key === `${product}:${design}`);
-      const item = mapping && await resolveCatalogItem(workspace._id, String(mapping.catalogItemId), {}).catch(() => null);
+      const item = mapping && await resolveCatalogItem(workspaceBrand(workspace), String(mapping.catalogItemId), {}).catch(() => null);
       if (!item) unmapped.push(`${product}:${design}`);
       price[design] = item ? mapping.unitPrice ?? item.price : info.price[design];
     }

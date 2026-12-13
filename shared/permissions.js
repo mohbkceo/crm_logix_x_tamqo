@@ -19,8 +19,12 @@ const groups = {
   deliverySync: ['view','run','configure'],
   users: ['view','create','update','disable','permissions'], sessions: ['viewOwn','revokeOwn'],
   'users.sessions': ['view','revoke'], audit: ['view'], settings: ['view','manage'], registrationKey: ['manage'],
+  // Organization platform (multi-tenant) permissions.
+  organization: ['view','manage'], members: ['view','manage'], roles: ['manage'],
+  catalog: ['view','manage'], workflows: ['view','manage'], automations: ['view','manage'],
+  integrations: ['view','manage'],
 };
 export const P = Object.freeze(Object.fromEntries(Object.entries(groups).map(([resource, actions]) => [resource, Object.freeze(Object.fromEntries(actions.map(action => [action, `${resource}.${action}`])))])));
 export const PERMISSIONS = Object.freeze(Object.values(P).flatMap(Object.values));
 export const can = (user, permission) => Boolean(user && (user.role === 'SUPER_ADMIN' || user.permissions?.includes(permission)));
-export const hasBusinessAccess = (user, business) => Boolean(user && (user.role === 'SUPER_ADMIN' || (business === 'PARTNERSHIP' ? BUSINESSES.every(b => user.businessAccess?.includes(b)) : user.businessAccess?.includes(business))));
+export const hasBusinessAccess = (user, business) => Boolean(user && (user.role === 'SUPER_ADMIN' || (business === 'PARTNERSHIP' ? (user.organizationBrands || BUSINESSES).every(b => user.businessAccess?.includes(b)) : user.businessAccess?.includes(business))));

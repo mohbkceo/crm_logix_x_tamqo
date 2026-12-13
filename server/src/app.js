@@ -33,6 +33,9 @@ import { metaRoutes, publicMetaConfig } from "./routes/metaRoutes.js";
 import { intakeRoutes, shopifyWebhookRoutes } from "./routes/intakeRoutes.js";
 import { autoOrderRoutes } from "./routes/autoOrderRoutes.js";
 import { landingRoutes } from "./routes/landingRoutes.js";
+import { organizationContext, moduleGuard } from "./core/tenancy/middleware.js";
+import { accountOrganizationRoutes, organizationRoutes } from "./modules/organizations/routes.js";
+import { platformRoutes } from "./platform/routes.js";
 import { createTelegramWebhookRouter, webhookHooks } from "./services/notifications/telegram/telegramWebhook.js";
 import { P, can, requirePermission } from "./authorization.js";
 import { deliveryService } from "./services/delivery/deliveryService.js";
@@ -96,6 +99,14 @@ app.get("/api/health", (_req, res) =>
 app.use("/api/auth", authRoutes);
 app.get("/api/public/meta/:id", publicMetaConfig);
 app.use("/api", requireAuth);
+// Account-level routes: the user's organizations, onboarding and platform
+// administration run outside any organization context.
+app.use("/api/organizations", accountOrganizationRoutes);
+app.use("/api/platform", platformRoutes);
+// Everything below runs inside the selected organization (tenant isolation)
+// and answers only for enabled modules.
+app.use("/api", organizationContext, moduleGuard);
+app.use("/api/org", organizationRoutes);
 app.use("/api/settings/meta/:business", metaRoutes);
 app.use('/api/customers', customerRoutes);
 app.use("/api/workspace", workspaceRoutes);

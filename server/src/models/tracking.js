@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { scoped, tenantScoped } from "../core/tenancy/plugin.js";
 import { actorSchema } from "./security.js";
 import {
   OPERATIONAL_ROLES,
@@ -64,14 +65,19 @@ const typeFields = {
 };
 export const IssueType = mongoose.model(
   "TrackingIssueType",
-  new Schema(
-    {
-      ...typeFields,
-      code: { type: String, unique: true, sparse: true },
-      enabled: { type: Boolean, default: true },
-      sortOrder: { type: Number, default: 0 },
-    },
-    { timestamps: true, optimisticConcurrency: true },
+  scoped(
+    new Schema(
+      {
+        ...typeFields,
+        code: { type: String },
+        enabled: { type: Boolean, default: true },
+        sortOrder: { type: Number, default: 0 },
+      },
+      { timestamps: true, optimisticConcurrency: true },
+    ).index(
+      { organizationId: 1, code: 1 },
+      { unique: true, partialFilterExpression: { code: { $type: "string" } } },
+    ),
   ),
 );
 const issueSchema = new Schema(
@@ -96,6 +102,7 @@ const issueSchema = new Schema(
   },
   { timestamps: true, optimisticConcurrency: true },
 );
+issueSchema.plugin(tenantScoped);
 issueSchema.index({ orderId: 1, requestId: 1 }, { unique: true });
 issueSchema.index({ orderId: 1, status: 1, createdAt: -1 });
 issueSchema.index({ "attachments.public_id": 1 }, { sparse: true });
@@ -111,11 +118,12 @@ const eventSchema = new Schema({
   revision: { type: Number, required: true },
   data: Schema.Types.Mixed,
 });
+eventSchema.plugin(tenantScoped);
 eventSchema.index({ orderId: 1, revision: 1 }, { unique: true });
 export const TrackingEvent = mongoose.model("TrackingEvent", eventSchema);
 export const TrackingSetting = mongoose.model(
   "TrackingSetting",
-  new Schema(
+  scoped(new Schema(
     {
       _id: { type: String, default: "tracking" },
       requireWhatsApp: { type: Boolean, default: false },
@@ -144,5 +152,5 @@ export const TrackingSetting = mongoose.model(
       },
     },
     { timestamps: true, optimisticConcurrency: true },
-  ),
+  )),
 );

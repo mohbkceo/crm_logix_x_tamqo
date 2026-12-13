@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { config } from "./config.js";
 import { Wilaya } from "./models/index.js";
 
-const WILAYAS = [
+export const WILAYAS = [
   ["01", "Adrar", 1200, 900],
   ["02", "Chlef", 850, 450],
   ["03", "Laghouat", 950, 550],

@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import { ROLES, BUSINESSES, PERMISSIONS } from "../../../shared/permissions.js";
 import { OPERATIONAL_ROLES } from '../../../shared/tracking.js';
+import { tenantScoped } from "../core/tenancy/plugin.js";
+import { memberScoped, joinsActiveOrganization } from "../core/tenancy/memberScoped.js";
 const { Schema } = mongoose;
 export const actorSchema = new Schema(
   { userId: { type: Schema.Types.ObjectId, ref: "User" }, name: String },
@@ -24,6 +26,8 @@ const userSchema = new Schema(
       default: "ACTIVE",
       index: true,
     },
+    // Legacy workspace grants. Members of other organizations get theirs
+    // from their organization membership and role.
     businessAccess: [{ type: String, enum: BUSINESSES }],
     permissions: [{ type: String, enum: PERMISSIONS }],
     operationalRoles: [{ type: String, enum: OPERATIONAL_ROLES }],
@@ -36,6 +40,13 @@ const userSchema = new Schema(
     telegramLinkedAt: Date,
     lastLoginAt: Date,
     createdBy: actorSchema,
+    // Platform administration is separate from organization administration
+    // and grants no access to organization records.
+    platformRole: { type: String, enum: ["PLATFORM_ADMIN"] },
+    // PLATFORM: self-service sign-up of a new organization (never joined to
+    // the legacy workspace automatically).
+    signupSource: { type: String, enum: ["LEGACY", "PLATFORM"], default: "LEGACY" },
+    lastOrganizationId: { type: Schema.Types.ObjectId, ref: "Organization" },
   },
   { timestamps: true, optimisticConcurrency: true },
 );
@@ -44,6 +55,8 @@ userSchema.index(
   { telegramUserId: 1 },
   { unique: true, partialFilterExpression: { telegramUserId: { $type: "string" } } },
 );
+userSchema.plugin(memberScoped);
+userSchema.plugin(joinsActiveOrganization);
 export const User = mongoose.model("User", userSchema);
 const sessionSchema = new Schema(
   {
@@ -54,10 +67,13 @@ const sessionSchema = new Schema(
     lastSeenAt: Date,
     expiresAt: Date,
     revokedAt: { type: Date, default: null, index: true },
+    // Organization selected in this browser session.
+    organizationId: { type: Schema.Types.ObjectId, ref: "Organization" },
   },
   { timestamps: true },
 );
 sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+sessionSchema.plugin(memberScoped, { field: "userId" });
 export const Session = mongoose.model("Session", sessionSchema);
 export const RegistrationSetting = mongoose.model(
   "RegistrationSetting",
@@ -85,6 +101,7 @@ const auditSchema = new Schema({
 });
 auditSchema.index({ resourceType: 1, resourceId: 1, createdAt: -1 });
 auditSchema.index({ action: 1, createdAt: -1 });
+auditSchema.plugin(tenantScoped);
 export const AuditLog = mongoose.model("AuditLog", auditSchema);
 function safeMetadata(value) {
   if (Array.isArray(value)) return value.map(safeMetadata);

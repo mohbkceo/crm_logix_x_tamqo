@@ -3,6 +3,8 @@ import { processOrderCreatedJob } from "./telegram/telegramOrderNotifier.js";
 import { runUpdateBatch } from "./telegram/telegramWebhook.js";
 import { runMetaBatch } from "../meta/metaEvents.js";
 import { runShopifyBatch } from "../shopify/shopifySync.js";
+import { withOrganization } from "../../core/tenancy/context.js";
+import { runEventBatch } from "../../modules/events/worker.js";
 
 const POLL_MS = Math.max(
   1000,
@@ -24,7 +26,9 @@ export async function runNotificationBatch({
     const job = await claimJob(new Date());
     if (!job) break;
     const processor = PROCESSORS[job.eventType];
-    if (processor) await processor(job);
+    // Each job runs inside its organization: destinations, bot and order
+    // lookups resolve to that organization only.
+    if (processor) await withOrganization(job.organizationId, () => processor(job));
   }
   return processed;
 }
@@ -56,7 +60,7 @@ export function startNotificationWorker() {
     }
     // Integrations are independent: a Meta or Shopify outage never blocks
     // Telegram or order processing, and the reverse.
-    for (const [name, batch] of [["META", runMetaBatch], ["SHOPIFY", runShopifyBatch]]) {
+    for (const [name, batch] of [["META", runMetaBatch], ["SHOPIFY", runShopifyBatch], ["EVENTS", runEventBatch]]) {
       try {
         await batch();
       } catch {

@@ -1,4 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { withOrganization } from "../../core/tenancy/context.js";
+import { LEGACY_ORGANIZATION_ID } from "../../core/tenancy/legacy.js";
 import { Order, OrderEvent } from "../../models/index.js";
 
 // Shopify Admin GraphQL. Configuration is server-side only.
@@ -209,7 +211,14 @@ export async function processShopifyOrder(order, options = {}) {
   return values;
 }
 
+// The Shopify store configured through environment variables is the legacy
+// workspace's connection: only that workspace's orders are ever claimed, so
+// no other organization's order can be created in its store.
 export async function runShopifyBatch({ limit = 5 } = {}) {
+  return withOrganization(LEGACY_ORGANIZATION_ID, () => runLegacyShopifyBatch({ limit }));
+}
+
+async function runLegacyShopifyBatch({ limit }) {
   if (!shopifyConfigured()) return 0;
   let processed = 0;
   for (; processed < limit; processed++) {

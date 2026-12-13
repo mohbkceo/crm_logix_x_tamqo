@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { scopedKey } from "./core/tenancy/context.js";
 import bcrypt from "bcryptjs";
 import { createHash, randomBytes } from "node:crypto";
 import { rateLimit } from "express-rate-limit";
@@ -16,6 +17,10 @@ import { OPERATIONAL_ROLES } from '../../shared/tracking.js';
 import { TrackingSetting } from './models/tracking.js';
 import { validateWhatsApp } from './services/profileService.js';
 import { transaction } from './services/orderService.js';
+import { Membership } from './core/tenancy/models.js';
+import { LEGACY_ORGANIZATION_ID } from './core/tenancy/legacy.js';
+import { resolveOrganization, effectiveUser, organizationSummary } from './core/tenancy/membership.js';
+import { PlatformSetting } from './platform/models.js';
 const router = Router(),
   cookie = "workspace_session";
 const options = {
@@ -63,7 +68,7 @@ export async function requireAuth(req, _res, next) {
 }
 async function signIn(user, req, res) {
   const token = randomBytes(32).toString("hex");
-  await Session.create({
+  const session = await Session.create({
     userId: user._id,
     tokenHash: hash(token),
     ip: req.ip,
@@ -77,14 +82,33 @@ async function signIn(user, req, res) {
   );
   res
     .cookie(cookie, token, options)
-    .json({ user: await User.findById(user._id).select('+whatsappPhone') });
+    .json(await sessionPayload({ session }, await User.findById(user._id).select('+whatsappPhone')));
+}
+// The signed-in account inside its selected organization. `user` is the
+// effective member (organization grants applied) so existing clients keep
+// working; `organizations` lists every workspace the account can open.
+export async function sessionPayload(req, account) {
+  if (!account) return { user: null };
+  const resolved = await resolveOrganization(account, { session: req.session });
+  const organizations = resolved.memberships
+    .filter((m) => m.organization.status === "ACTIVE")
+    .map((m) => organizationSummary(m.organization));
+  const platformAdmin = account.platformRole === "PLATFORM_ADMIN";
+  if (!resolved.organization)
+    return { user: account, organization: null, organizations, platformAdmin, onboardingRequired: !resolved.suspended };
+  return {
+    user: await effectiveUser(account, resolved.membership, resolved.organization),
+    organization: organizationSummary(resolved.organization),
+    organizations,
+    platformAdmin,
+  };
 }
 router.get("/session", async (req, res) =>
-  res.json({ user: await authenticated(req) }),
+  res.json(await sessionPayload(req, await authenticated(req))),
 );
-router.get("/me", requireAuth, (req, res) => res.json({ user: req.user }));
+router.get("/me", requireAuth, async (req, res) => res.json(await sessionPayload(req, req.user)));
 router.get('/profile-policy', async (_req, res) => {
-  const settings = await TrackingSetting.findById('tracking') || new TrackingSetting();
+  const settings = await TrackingSetting.findById(scopedKey("tracking")) || new TrackingSetting({ _id: scopedKey("tracking") });
   res.json({ requireWhatsApp: settings.requireWhatsApp, operationalRoles: settings.operationalRoles.filter(r => r.enabled) });
 });
 router.patch('/profile', requireAuth, async (req, res) => {
@@ -149,12 +173,38 @@ router.post("/register", limit, async (req, res) => {
     requestedOperationalRole: data.requestedOperationalRole,
     whatsappPhone: await validateWhatsApp(data.whatsappPhone),
   });
+  // The registration key belongs to the legacy workspace: its employees
+  // join it with their (initially empty) User grants.
+  await Membership.updateOne(
+    { userId: user._id, organizationId: LEGACY_ORGANIZATION_ID },
+    { $setOnInsert: { status: "ACTIVE", inheritUserGrants: true, allBrands: true, joinedAt: new Date() } },
+    { upsert: true },
+  );
   await audit(
     { userId: user._id, name: user.name },
     "USER_CREATED",
     "User",
     user._id,
   );
+  await signIn(user, req, res);
+});
+// Self-service sign-up of a new company. Closed unless the platform owner
+// enables it; the account joins no organization until it creates one.
+router.post("/signup", limit, async (req, res) => {
+  const settings = await PlatformSetting.findById("platform").lean();
+  assert(settings?.publicSignupEnabled, "Sign-up is not available.", 403, "SIGNUP_DISABLED");
+  const data = identityInput.parse(req.body);
+  assert(!(await User.exists({ email: data.email })), "An account with this email already exists. Sign in instead.", 409, "CONFLICT");
+  const user = await User.create({
+    name: data.name,
+    email: data.email,
+    passwordHash: await bcrypt.hash(data.password, 12),
+    role: "EMPLOYEE",
+    businessAccess: [],
+    permissions: [],
+    operationalRoles: [],
+    signupSource: "PLATFORM",
+  });
   await signIn(user, req, res);
 });
 router.post("/logout", requireAuth, async (req, res) => {

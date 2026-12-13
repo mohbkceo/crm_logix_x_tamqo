@@ -16,6 +16,8 @@ import { MetaEvent, MetaSecret, ShopifyWebhookDelivery } from "./models/meta.js"
 import { ensureBuiltinPages } from "./services/landing/builtinPages.js";
 import { abexCapabilities } from "./services/delivery/deliveryProviderFactory.js";
 import { migrateTracking } from "./services/trackingMigration.js";
+import { ensureLegacyOrganization } from "./core/tenancy/membership.js";
+import { ensurePlatformDefaults } from "./platform/models.js";
 export async function bootstrap() {
   const email = (
     process.env.BOOTSTRAP_SUPER_ADMIN_EMAIL ||
@@ -136,6 +138,25 @@ export async function migrate() {
   await migrateTracking();
   // Built-in landing pages (landing-pages/<key>) are registered once.
   await ensureBuiltinPages();
+  // Multi-tenant platform (additive, idempotent): plans, the legacy
+  // Logix × Tamqo organization, its business units and memberships for
+  // existing employees. Historical records are not modified here; see
+  // `npm run platform:migrate` for the controlled backfill.
+  await ensurePlatformDefaults();
+  await ensureLegacyOrganization();
+  await grantBootstrapPlatformAdmin();
+}
+
+// Platform administration is never granted implicitly. An operator names
+// an existing account explicitly; nothing happens when the variable is unset.
+export async function grantBootstrapPlatformAdmin() {
+  const email = String(process.env.BOOTSTRAP_PLATFORM_ADMIN_EMAIL || "").trim().toLowerCase();
+  if (!email) return false;
+  const result = await User.updateOne(
+    { email, status: "ACTIVE", platformRole: { $exists: false } },
+    { $set: { platformRole: "PLATFORM_ADMIN" } },
+  );
+  return result.modifiedCount === 1;
 }
 
 export async function cutoverAbexAgency() {
