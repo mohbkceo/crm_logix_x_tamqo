@@ -94,6 +94,10 @@ app.get("/api/health", (_req, res) =>
   }),
 );
 app.use("/api/auth", authRoutes);
+if (process.env.PLATFORM_ENABLED === "true") {
+  const { default: platform } = await import("./platform/routes.js");
+  app.use("/api/platform", platform);
+}
 app.get("/api/public/meta/:id", publicMetaConfig);
 app.use("/api", requireAuth);
 app.use("/api/settings/meta/:business", metaRoutes);
