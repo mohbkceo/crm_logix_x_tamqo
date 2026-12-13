@@ -5,7 +5,6 @@ import {randomUUID,createHash} from "node:crypto";
 import {assert} from "../errors.js";
 import {Member,owned} from "./store.js";
 import {Product,Workflow,id,name,fields,money} from "./catalog.js";
-import {channelTypes} from "../../../shared/platform.js";
 const ref=mongoose.Schema.Types.ObjectId;
 export const Channel=owned("Channel",{name:String,kind:String,confirmation:Boolean,mappings:[Object],keyHash:{type:String,select:false},active:Boolean},[{name:1}]);
 export const Customer=owned("Customer",{name:String,normalizedPhone:String},[{normalizedPhone:1}]);

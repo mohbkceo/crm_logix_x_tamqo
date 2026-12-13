@@ -165,11 +165,12 @@ function App() {
     <Login reload={session.reload} />
   );
 }
+const Platform = React.lazy(() => import("./platform/Platform.jsx"));
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <BrowserRouter>
       <ErrorBoundary>
-        <App />
+        {window.location.pathname === "/platform" ? <React.Suspense fallback={<Loading />}><Platform /></React.Suspense> : <App />}
       </ErrorBoundary>
     </BrowserRouter>
   </React.StrictMode>,

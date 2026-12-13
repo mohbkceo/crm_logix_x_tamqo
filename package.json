@@ -26,7 +26,8 @@
     "format": "prettier --write \"client/src/**/*.{js,jsx,css}\" \"server/**/*.js\" \"scripts/*.js\"",
     "migrate": "node server/src/migrate.js",
     "media:migrate": "node server/src/media.js",
-    "build:landing": "npm run build -w landing-pages/nfc-plaques"
+    "build:landing": "npm run build -w landing-pages/nfc-plaques",
+    "test:platform-browser": "node scripts/platform-browser.js"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
