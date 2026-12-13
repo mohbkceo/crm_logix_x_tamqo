@@ -21,6 +21,42 @@ import {
 import { activePage, mayOpen, sections } from "../navigation/sections";
 import { CommandMenu } from "../navigation/CommandMenu";
 import { WorkspaceRoutes } from "../router/WorkspaceRoutes";
+import { useOrganization } from "../providers/OrganizationContext";
+
+// Organization switcher. Switching remounts the workspace: nothing from the
+// previous organization (state, caches, selections, pending requests) remains.
+function OrganizationSwitcher() {
+  const { organization, organizations, switchTo } = useOrganization();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (organizations.length < 2) return null;
+  return (
+    <label className="erp-business erp-organization">
+      <span>Organization</span>
+      <select
+        value={organization._id}
+        disabled={busy}
+        onChange={async (event) => {
+          setBusy(true);
+          setError("");
+          try {
+            await switchTo(event.target.value);
+          } catch (e) {
+            setError(e.message);
+            setBusy(false);
+          }
+        }}
+      >
+        {organizations.map((o) => (
+          <option key={o._id} value={o._id}>
+            {o.name}
+          </option>
+        ))}
+      </select>
+      {error && <small className="field-error">{error}</small>}
+    </label>
+  );
+}
 
 const mobileQuery = "(max-width: 760px)";
 
@@ -63,6 +99,7 @@ function NavigationGroup({ name, pages, activeGroup, pathname }) {
 }
 
 function Shell({ user, logout }) {
+  const { organization, support, createOrganization, platformAdmin } = useOrganization();
   const profilePolicy = useApi("/auth/profile-policy");
   const configuration = useApi("/config");
   const { business, options, select } = useBusiness();
@@ -201,10 +238,11 @@ function Shell({ user, logout }) {
             <span className="brand-symbol">
               <Command size={17} />
             </span>
-            <strong>Tamqo × Logix ERP</strong>
+            <strong>{organization.name}</strong>
           </Link>
+          <OrganizationSwitcher />
           <label className="erp-business">
-            <span>Business context</span>
+            <span>{organization.legacy ? "Business context" : "Brand"}</span>
             <select
               value={business}
               onChange={(event) => changeBusiness(event.target.value)}
@@ -332,6 +370,11 @@ function Shell({ user, logout }) {
                     <Link to="/account/sessions">My Sessions</Link>
                   )}
                   <Link to="/account/preferences">Preferences</Link>
+                  {(platformAdmin || !organization.legacy) && (
+                    <button type="button" onClick={createOrganization}>
+                      <Plus size={15} /> Create organization
+                    </button>
+                  )}
                   {!user.development && (
                     <button onClick={logout}>
                       <LogOut size={15} /> Sign Out
@@ -342,6 +385,11 @@ function Shell({ user, logout }) {
             </div>
           </header>
           <main id="workspace-content" tabIndex={-1}>
+            {support && (
+              <p className="note warning" role="status">
+                Read-only support access to {organization.name}. Every request is audited.
+              </p>
+            )}
             {profilePolicy.data?.requireWhatsApp && !user.whatsappPhone && (
               <p className="note">
                 Complete your WhatsApp contact in{" "}

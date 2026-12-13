@@ -26,7 +26,9 @@ import {
   Wallet,
   Workflow,
 } from "lucide-react";
+import { Building2, CreditCard, KanbanSquare, Layers, PackageSearch, Repeat, ServerCog, ToggleLeft } from "lucide-react";
 import { P, can, hasBusinessAccess } from "../../access";
+import { hasModule, isLegacyWorkspace, isPlatformAdmin } from "../providers/OrganizationContext";
 
 export const orderRead = [P.orders.viewOwn, P.orders.viewAll];
 export const analyticsRead = [
@@ -59,35 +61,36 @@ export const sections = [
     "Commercial",
     [
       entry("/commercial/orders", "Orders", ShoppingBag, orderRead),
-      entry("/commercial/orders-auto", "Orders (auto)", PhoneCall, [P.autoOrders.view]),
+      entry("/commercial/orders-auto", "Confirmation", PhoneCall, [P.autoOrders.view], { module: "confirmation" }),
       entry("/commercial/direct-sales", "Direct Sales", BadgeDollarSign, [
         P.sales.viewOwn,
         P.sales.viewAll,
-      ]),
+      ], { module: "directSales" }),
       entry("/commercial/customers", "Customers", Users, [P.customers.view]),
       entry(
         "/commercial/subscriptions",
         "Subscriptions",
         ClipboardList,
         orderRead,
-        { business: "TAMQO" },
+        { business: "TAMQO", module: "subscriptions", legacyOnly: true },
       ),
     ],
   ],
   [
     "Operations",
     [
+      entry("/operations/workflows", "Workflows", KanbanSquare, orderRead, { modern: true }),
       entry("/operations/design", "Design", PenTool, [P.tracking.view], {
-        business: "LOGIX",
+        business: "LOGIX", module: "design", legacyOnly: true,
       }),
       entry("/operations/production", "Production", Boxes, [P.tracking.view], {
-        business: "LOGIX",
+        business: "LOGIX", module: "production", legacyOnly: true,
       }),
       entry("/operations/delivery", "Delivery", Truck, [P.tracking.view], {
-        business: "LOGIX",
+        business: "LOGIX", module: "delivery", legacyOnly: true,
       }),
       entry("/operations/issues", "Issues", CircleAlert, [P.tracking.view], {
-        business: "LOGIX",
+        business: "LOGIX", module: "production", legacyOnly: true,
         and: [P["tracking.issue"].view],
       }),
     ],
@@ -106,6 +109,11 @@ export const sections = [
         { and: [P.finance.viewBalance] },
       ),
       entry("/finance/expenses", "Expenses", Receipt, [P.expenses.view]),
+      entry("/finance/profitability", "Profitability", CreditCard, [
+        P.finance.viewBalance,
+        P.analytics.viewBusiness,
+        P.analytics.viewGlobal,
+      ]),
     ],
   ],
   [
@@ -116,15 +124,19 @@ export const sections = [
         "Products",
         Package,
         [P.logixProducts.view, P.logixProducts.manage],
-        { business: "LOGIX" },
+        { business: "LOGIX", legacyOnly: true },
       ),
       entry(
         "/catalog/plans",
         "Subscription Plans",
         ClipboardList,
         [P.tamqoPlans.view, P.tamqoPlans.manage],
-        { business: "TAMQO" },
+        { business: "TAMQO", legacyOnly: true },
       ),
+      entry("/catalog/items", "Products & Services", PackageSearch, [
+        P.catalog.view,
+        P.catalog.manage,
+      ]),
     ],
   ],
   [
@@ -154,27 +166,30 @@ export const sections = [
         "Partnership",
         Handshake,
         analyticsRead,
-        { and: [P.partnership.view], business: "PARTNERSHIP" },
+        { and: [P.partnership.view], business: "PARTNERSHIP", module: "partnerships" },
       ),
     ],
   ],
   [
-    "Organization",
+    "Team",
     [
+      entry("/team/members", "Members", Users, [P.members.view, P.members.manage]),
       entry(
         "/organization/employees",
         "Employees",
         BriefcaseBusiness,
         [P.users.view],
-        { roles: admins },
+        { roles: admins, legacyOnly: true },
       ),
       entry(
         "/organization/permissions",
-        "Roles & Permissions",
+        "Legacy Permissions",
         UserRoundCog,
         [P.users.view],
-        { roles: admins, and: [P.users.permissions] },
+        { roles: admins, and: [P.users.permissions], legacyOnly: true },
       ),
+      entry("/team/roles", "Roles & Permissions", Shield, [P.roles.manage]),
+      entry("/team/departments", "Departments", Layers, [P.members.view, P.members.manage]),
     ],
   ],
   [
@@ -187,9 +202,22 @@ export const sections = [
         P.wilayas.manage,
         P.settings.manage,
       ]),
-      entry("/settings/workflows", "Workflows", Workflow, trackingSettings, {
-        roles: admins,
+      entry("/settings/organization", "Organization & Brands", Building2, [
+        P.organization.view,
+        P.organization.manage,
+      ]),
+      entry("/settings/modules", "Modules", ToggleLeft, [P.organization.manage]),
+      entry("/settings/workflows", "Production Workflow", Workflow, trackingSettings, {
+        roles: admins, legacyOnly: true,
       }),
+      entry("/settings/workflow-definitions", "Workflows", Workflow, [
+        P.workflows.view,
+        P.workflows.manage,
+      ]),
+      entry("/settings/automations", "Automations", Repeat, [
+        P.automations.view,
+        P.automations.manage,
+      ], { module: "automations" }),
       entry("/settings/integrations", "Integrations", Plug, [
         P.meta.manage,
         P.meta.view,
@@ -209,8 +237,12 @@ export const sections = [
       ),
       entry("/settings/health", "System Health", Activity, [
         P.deliverySync.view,
-      ]),
+      ], { module: "delivery", legacyOnly: true }),
     ],
+  ],
+  [
+    "Platform",
+    [entry("/platform", "Platform administration", ServerCog, [], { platform: true })],
   ],
 ];
 
@@ -221,7 +253,12 @@ export const allPages = Object.fromEntries(
 );
 
 export function mayOpen(user, page, context = "ALL") {
+  const legacy = isLegacyWorkspace();
+  if (page.platform) return isPlatformAdmin();
   return (
+    hasModule(page.module) &&
+    (!page.legacyOnly || legacy) &&
+    (!page.modern || !legacy) &&
     (!page.roles || page.roles.includes(user.role)) &&
     (!page.work ||
       orderRead.some((permission) => can(user, permission)) ||
@@ -236,7 +273,10 @@ export function mayOpen(user, page, context = "ALL") {
       page.alternateRole === user.role ||
       page.permissions.some((permission) => can(user, permission))) &&
     (!page.and || page.and.every((permission) => can(user, permission))) &&
+    // Legacy business gates apply to the legacy workspace; other
+    // organizations are governed by their enabled modules.
     (!page.business ||
+      !legacy ||
       (hasBusinessAccess(user, page.business) &&
         (["ALL", page.business].includes(context) ||
           page.business === "PARTNERSHIP")))

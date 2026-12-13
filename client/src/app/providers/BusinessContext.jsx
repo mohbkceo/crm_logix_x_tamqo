@@ -1,24 +1,26 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { BUSINESSES } from "../../../../shared/permissions.js";
+import { organizationBrands, brandLabel, currentOrganization } from "./OrganizationContext";
 import { hasBusinessAccess } from "../../access";
 
 export const BusinessContext = createContext(null);
 export const useBusiness = () => useContext(BusinessContext);
-export const businessLabels = {
-  ALL: "All authorized businesses",
-  LOGIX: "Logix",
-  TAMQO: "Tamqo",
-};
+// Labels of the current organization's brand contexts (Logix / Tamqo in
+// the legacy workspace).
+export const businessLabels = new Proxy(
+  {},
+  { get: (_target, key) => (typeof key === "string" ? brandLabel(key) : undefined) },
+);
 
 export function BusinessProvider({ user, children }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const key = `erp.business.${user._id}`;
+  // Brand context is remembered per organization.
+  const key = `erp.business.${currentOrganization()?._id || "legacy"}.${user._id}`;
   const [saved, setSaved] = useState(() => localStorage.getItem(key));
   const options = [
     "ALL",
-    ...BUSINESSES.filter((business) => hasBusinessAccess(user, business)),
+    ...organizationBrands().filter((business) => hasBusinessAccess(user, business)),
   ];
   const requested = new URLSearchParams(location.search).get("context");
   const business =

@@ -194,15 +194,15 @@ export function summarize(orders, scope) {
         !["CANCELLED", "RETURNED"].includes(o.status) &&
         o.payment.amountToCollect > o.payment.amountCollected,
     ).length,
-    homeDeliveryOrders: orders.filter((o) => o.delivery.type === "HOME").length,
-    deskDeliveryOrders: orders.filter((o) => o.delivery.type === "STOP_DESK")
+    homeDeliveryOrders: orders.filter((o) => o.delivery?.type === "HOME").length,
+    deskDeliveryOrders: orders.filter((o) => o.delivery?.type === "STOP_DESK")
       .length,
     homeDeliveryRate: ratio(
-      orders.filter((o) => o.delivery.type === "HOME").length,
+      orders.filter((o) => o.delivery?.type === "HOME").length,
       n,
     ),
     deskDeliveryRate: ratio(
-      orders.filter((o) => o.delivery.type === "STOP_DESK").length,
+      orders.filter((o) => o.delivery?.type === "STOP_DESK").length,
       n,
     ),
     totalDeliveryCharged: sum(orders, (o) => o.deliveryCharged),
@@ -455,11 +455,11 @@ export function buildReport(
     }))
     .sort((a, b) => b.revenue - a.revenue);
   const sources = group(orders, scope, (o) => o.source.name),
-    wilayas = group(orders, scope, (o) => o.location.wilayaName),
+    wilayas = group(orders, scope, (o) => o.location?.wilayaName || "No shipping"),
     communes = group(
       orders,
       scope,
-      (o) => `${o.location.wilayaName} / ${o.location.commune}`,
+      (o) => (o.location ? `${o.location.wilayaName} / ${o.location.commune}` : "No shipping"),
     );
   const best = (rows, field) =>
     [...rows].sort((a, b) => b[field] - a[field])[0]?.name || "—";
@@ -520,16 +520,16 @@ export function buildReport(
         "Legacy / Unknown",
     })),
     agencies: group(orders, scope, (o) =>
-      String(o.delivery.agencyId || "legacy"),
+      String(o.delivery?.agencyId || "legacy"),
     ).map((row) => ({
       ...row,
       agencyId: row.name,
       name:
-        orders.find((o) => String(o.delivery.agencyId || "legacy") === row.name)
-          ?.delivery.agencyName || "Legacy / Unknown",
+        orders.find((o) => String(o.delivery?.agencyId || "legacy") === row.name)
+          ?.delivery?.agencyName || "Legacy / Unknown",
     })),
     payments: group(orders, scope, (o) => o.payment.method),
-    delivery: group(orders, scope, (o) => o.delivery.type),
+    delivery: group(orders, scope, (o) => o.delivery?.type || "NONE"),
     topCustomers: topCustomers
       .sort((a, b) => b.revenue - a.revenue)
       .slice(0, 20),

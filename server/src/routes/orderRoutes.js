@@ -195,7 +195,7 @@ router.get("/:id", async (req, res) => {
       .lean(),
   ]);
   assert(order, "Order not found", 404);
-  const deliveryAgency = await DeliveryAgency.findById(order.delivery.agencyId)
+  const deliveryAgency = await DeliveryAgency.findById(order.delivery?.agencyId)
     .select("integrationType apiProvider capabilities config.abex.states")
     .lean();
   const productionOrder = eligible(order);
@@ -203,7 +203,7 @@ router.get("/:id", async (req, res) => {
     Boolean(await Order.exists({ ...trackingScope(req.user), _id: order._id }));
   const productionReady = trackingAvailable &&
     supportsReadiness(deliveryAgency, shipment) &&
-    shipment?.tracking && String(shipment.agencyId) === String(order.delivery.agencyId) &&
+    shipment?.tracking && String(shipment.agencyId) === String(order.delivery?.agencyId) &&
     stageTargets(req.user, order, shipment).includes('READY_TO_SHIP');
   if (deliveryAgency) delete deliveryAgency.config;
   res.json({

@@ -17,7 +17,6 @@ import { LEGACY_ORGANIZATION_ID } from "../src/core/tenancy/legacy.js";
 import { runPlatformMigration, snapshot, SUPERSEDED_INDEXES } from "../src/migrations/platform.js";
 
 let replica, agent;
-const oid = () => new mongoose.Types.ObjectId();
 
 // Historical documents are written with the driver: exactly what an
 // existing production database contains (no organizationId, no allocations).

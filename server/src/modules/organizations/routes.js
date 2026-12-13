@@ -20,6 +20,7 @@ import { objectId } from "../../services/filters.js";
 import { workflowRoutes } from "../workflows/routes.js";
 import { automationRoutes } from "../events/routes.js";
 import { catalogRoutes } from "../catalog/routes.js";
+import { financeRoutes } from "../finance/routes.js";
 
 const sha256 = (value) => createHash("sha256").update(String(value)).digest("hex");
 const actorOf = (req) => ({ userId: (req.account || req.user)._id, name: (req.account || req.user).name });
@@ -121,6 +122,7 @@ const manageOrg = requirePermission(P.organization.manage);
 org.use("/workflows", workflowRoutes);
 org.use("/automations", automationRoutes);
 org.use("/catalog", catalogRoutes);
+org.use("/finance", financeRoutes);
 
 org.get("/", async (req, res) => {
   const [brands, locations, plan, members] = await Promise.all([

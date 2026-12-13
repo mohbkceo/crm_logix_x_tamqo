@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import { BUSINESSES } from "../../../shared/permissions.js";
+import { organizationBrands } from "../app/providers/OrganizationContext";
 import { P, Can, can, hasBusinessAccess, useUser } from "../access";
 import { api, date, dateInput, money, params, useApi, useConfig, useDebounced } from "../api";
 import { useBusiness } from "../app/providers/BusinessContext";
@@ -21,7 +21,7 @@ export function Sales() {
   const [searchParams] = useSearchParams();
   const user = useUser(),
     { data: configuration } = useConfig(),
-    businesses = BUSINESSES.filter((business) =>
+    businesses = organizationBrands().filter((business) =>
       hasBusinessAccess(user, business),
     ),
     [filters, setFilters] = useState({

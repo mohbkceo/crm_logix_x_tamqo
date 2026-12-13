@@ -5,15 +5,36 @@ import {
   createContext,
   useContext,
 } from "react";
+// The organization every request runs in. Set from the signed-in session;
+// the server validates it against the account's memberships.
+let activeOrganization = null;
+export const setActiveOrganization = (id) => {
+  activeOrganization = id ? String(id) : null;
+};
+export const getActiveOrganization = () => activeOrganization;
+
+// A response that belongs to an organization other than the one selected
+// now (the user switched while it was in flight) is discarded.
+export class StaleOrganizationError extends Error {
+  constructor() {
+    super("The workspace changed while this request was running.");
+    this.name = "StaleOrganizationError";
+    this.stale = true;
+  }
+}
+
 export async function api(path, options = {}) {
   const formData =
     typeof FormData !== "undefined" && options.body instanceof FormData;
+  const organization = activeOrganization;
   const response = await fetch("/api" + path, {
     credentials: "include",
     ...options,
-    headers: formData
-      ? { ...options.headers }
-      : { "Content-Type": "application/json", ...options.headers },
+    headers: {
+      ...(organization ? { "X-Organization-Id": organization } : {}),
+      ...(formData ? {} : { "Content-Type": "application/json" }),
+      ...options.headers,
+    },
     body:
       options.body === undefined
         ? undefined
@@ -21,6 +42,12 @@ export async function api(path, options = {}) {
           ? options.body
           : JSON.stringify(options.body),
   });
+  const answeredFor = response.headers.get("X-Organization-Id");
+  if (
+    organization !== activeOrganization ||
+    (organization && answeredFor && answeredFor !== organization)
+  )
+    throw new StaleOrganizationError();
   if (response.status === 204) return null;
   const data = await response.json();
   if (!response.ok) {
@@ -65,7 +92,7 @@ export function useApi(path, { keepPreviousData = true } = {}) {
           setState({ path, version, data, loading: false, error: "" });
       })
       .catch((error) => {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted && !error.stale)
           setState({
             path,
             version,
@@ -94,9 +121,14 @@ export function useDebounced(value, delay = 250) {
 }
 export const ConfigContext = createContext(null);
 export const useConfig = () => useContext(ConfigContext);
+// Amounts in the current organization's currency ("DA" for Algerian dinars).
+let activeCurrency = "DZD";
+export const setActiveCurrency = (currency) => {
+  activeCurrency = currency || "DZD";
+};
 export const money = (n) =>
   new Intl.NumberFormat("en-DZ", { maximumFractionDigits: 2 }).format(n || 0) +
-  " DA";
+  (activeCurrency === "DZD" ? " DA" : ` ${activeCurrency}`);
 export const number = (n) =>
   new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 }).format(n || 0);
 export const human = (s) =>

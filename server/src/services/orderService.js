@@ -39,7 +39,7 @@ export const transaction = (fn) => mongoose.connection.transaction(fn);
 // configurable workflow covering its items, with a fulfillment status.
 async function generalizedOrderState(items, actor, session) {
   if (currentIsLegacy()) return {};
-  const workflow = await workflowForItems(items);
+  const workflow = await workflowForItems(items, session);
   return {
     fulfillmentStatus: "UNFULFILLED",
     ...(workflow ? { workflow: initialWorkflowState(workflow, typeof actor === "object" ? actor : undefined) } : {}),
@@ -695,6 +695,12 @@ export async function transition(id, to, actor = "admin", sessionOverride, { con
     order.status = to;
     if (order.tracking && COURIER_STAGES.includes(to)) order.tracking.courierOwned = true;
     order.statusHistory.push({ status: to, at: new Date(), actor });
+    // A cancelled order also leaves its configurable workflow.
+    if (to === "CANCELLED" && order.workflow?.workflowId && order.workflow.stage !== "cancelled") {
+      order.workflow.history.push({ from: order.workflow.stage, to: "cancelled", milestone: "CANCELLED", at: new Date(), actor: typeof actor === "object" ? actor : undefined });
+      Object.assign(order.workflow, { stage: "cancelled", milestone: "CANCELLED", stageEnteredAt: new Date(), dueAt: undefined });
+      order.fulfillmentStatus = "CANCELLED";
+    }
     order.revision++;
     await order.save({ session });
     if (actor !== "courier") {

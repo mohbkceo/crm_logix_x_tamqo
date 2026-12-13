@@ -1,4 +1,6 @@
 import { lazy, Suspense, useRef, useState } from "react";
+import { OrderWorkflowPanel } from "../modules/organization/Workflows";
+import { businessLabels } from "../app/providers/BusinessContext";
 import {
   Link,
   useNavigate,
@@ -395,7 +397,7 @@ export function Orders({ subscriptions = false, work = false }) {
                   {
                     key: "location",
                     label: "Wilaya",
-                    render: (o) => o.location.wilayaName,
+                    render: (o) => o.location?.wilayaName || "No shipping",
                   },
                   {
                     key: "payment",
@@ -410,7 +412,7 @@ export function Orders({ subscriptions = false, work = false }) {
                   {
                     key: "delivery",
                     label: "Delivery",
-                    render: (o) => human(o.delivery.type),
+                    render: (o) => (o.delivery?.type ? human(o.delivery.type) : "—"),
                   },
                   {
                     key: "status",
@@ -597,7 +599,7 @@ export function OrderDetails() {
         <Badge>{o.deletedAt ? "Deleted" : o.status}</Badge>
         {o.trackingAvailable && !o.tracking?.courierOwned && o.tracking?.stage && <Badge>{o.tracking.stage}</Badge>}
         {o.trackingAvailable && o.tracking?.important && <Badge>Important</Badge>}
-        {canEdit && <Link to={`/commercial/orders/${id}/edit`} state={{ ...location.state, detailTab: tab }}>Edit order</Link>}
+        {canEdit && !o.workflow && <Link to={`/commercial/orders/${id}/edit`} state={{ ...location.state, detailTab: tab }}>Edit order</Link>}
       </PageHeader>
       <div className="tabs erp-tabs" role="group" aria-label="Order workspace">
         {tabs.map(([key, label]) => <button key={key} aria-pressed={tab === key} className={tab === key ? "active" : ""} onClick={() => {
@@ -670,7 +672,8 @@ export function OrderDetails() {
         )}
         {!o.deletedAt && (
           <>
-            {o.allowedStatuses
+            {/* Orders on a configurable workflow move through the Workflow panel. */}
+            {(o.workflow ? [] : o.allowedStatuses)
               .filter(
                 (status) =>
                   !["CANCELLED", "READY_TO_SHIP"].includes(status) &&
@@ -699,7 +702,7 @@ export function OrderDetails() {
                       : `Mark ${human(status)}`}
                 </button>
               ))}
-            {can(user, P.orders.markReady) &&
+            {can(user, P.orders.markReady) && !o.workflow &&
               o.allowedStatuses.includes("READY_TO_SHIP") && (
                 <button
                   disabled={busy}
@@ -808,14 +811,25 @@ export function OrderDetails() {
               ]}
             />
             <div className="summary-strip">
-              <div>
-                <span>Tamqo revenue</span>
-                <b>{money(o.tamqoRevenue)}</b>
-              </div>
-              <div>
-                <span>Logix revenue</span>
-                <b>{money(o.logixRevenue)}</b>
-              </div>
+              {["LOGIX_ONLY", "TAMQO_ONLY", "PARTNERSHIP"].includes(o.businessType) ? (
+                <>
+                  <div>
+                    <span>Tamqo revenue</span>
+                    <b>{money(o.tamqoRevenue)}</b>
+                  </div>
+                  <div>
+                    <span>Logix revenue</span>
+                    <b>{money(o.logixRevenue)}</b>
+                  </div>
+                </>
+              ) : (
+                (o.revenueAllocations || []).map((a) => (
+                  <div key={a.brandCode}>
+                    <span>{businessLabels[a.brandCode]} revenue</span>
+                    <b>{money(a.amount)}</b>
+                  </div>
+                ))
+              )}
               <div>
                 <span>Product revenue</span>
                 <b>{money(o.productRevenue)}</b>
@@ -843,10 +857,12 @@ export function OrderDetails() {
               </div>
             </Panel>
             <p>
-              Placed By: {o.createdBy?.name || "Legacy / Unknown"} · Agency:{" "}
-              {o.delivery.agencyName || "Legacy / Unknown"}
+              Placed By: {o.createdBy?.name || "Legacy / Unknown"}
+              {o.location && <> · Agency: {o.delivery?.agencyName || "Legacy / Unknown"}</>}
             </p>
-            <Panel title="Delivery address" action={<MapPin size={17} />}>
+            {o.workflow && <OrderWorkflowPanel orderId={id} onChanged={order.reload} />}
+            {!o.location && o.note && <p className="note">{o.note}</p>}
+            {o.location && <Panel title="Delivery address" action={<MapPin size={17} />}>
               <div className="detail-body">
                 <h3>{o.location.wilayaName}</h3>
                 <p>{o.location.commune}</p>
@@ -867,11 +883,11 @@ export function OrderDetails() {
                   )}
                 {o.note && <p className="note">{o.note}</p>}
               </div>
-            </Panel>
+            </Panel>}
           </div></>}
           {tab === "delivery" && <Panel
             title="Courier tracking"
-            subtitle={`${o.delivery.agencyName || "Legacy / Unknown"}${s?.provider ? ` / ${s.provider}` : ""}`}
+            subtitle={`${o.delivery?.agencyName || "Legacy / Unknown"}${s?.provider ? ` / ${s.provider}` : ""}`}
             action={<Truck size={17} />}
           >
             <div className="detail-body">
@@ -1101,15 +1117,16 @@ export function OrderDetails() {
                 onChange={(e) => setRefundAmount(e.target.value)}
               />
             </Field>
-            {o.businessType === "PARTNERSHIP" && (
+            {(o.businessType === "PARTNERSHIP" || o.businessType === "MULTI_BRAND") && (
               <Field label="Allocate refund to">
                 <select
                   value={refundAllocation}
                   onChange={(e) => setRefundAllocation(e.target.value)}
                 >
                   <option value="WHOLE">Whole order (proportional)</option>
-                  <option value="LOGIX">Logix</option>
-                  <option value="TAMQO">Tamqo</option>
+                  {(o.businessType === "PARTNERSHIP" ? ["LOGIX", "TAMQO"] : o.brandCodes || []).map((code) => (
+                    <option key={code} value={code}>{businessLabels[code]}</option>
+                  ))}
                 </select>
               </Field>
             )}

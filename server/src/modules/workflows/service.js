@@ -1,6 +1,6 @@
 import { assert } from "../../errors.js";
 import { Workflow } from "./model.js";
-import { Order, OrderEvent } from "../../models/index.js";
+import { Order, OrderEvent, Shipment } from "../../models/index.js";
 import { P, can } from "../../../../shared/permissions.js";
 import { WORKFLOW_TEMPLATES, workflowTemplate, allowedTransitions, TERMINAL_MILESTONES } from "../../../../shared/workflows.js";
 import { publishEvent } from "../events/service.js";
@@ -60,10 +60,10 @@ function validateDefinition(definition) {
 
 // The workflow of a new order: the first current, active workflow covering
 // the product types and brands of its items.
-export async function workflowForItems(items) {
+export async function workflowForItems(items, session) {
   const types = new Set(items.map((i) => i.productType).filter(Boolean));
   const brands = new Set(items.map((i) => i.business));
-  const workflows = await Workflow.find({ current: true, active: true }).sort({ createdAt: 1 }).lean();
+  const workflows = await Workflow.find({ current: true, active: true }).sort({ createdAt: 1 }).session(session || null).lean();
   return (
     workflows.find(
       (w) =>
@@ -148,6 +148,13 @@ export async function transitionOrder(orderId, input, user, actor, session) {
   assert(!to.requiresProof || input.proof, `${to.name} requires a proof or attachment.`);
   const assignee = input.assignee || order.workflow.assignee;
   assert(!to.requiresAssignee || assignee?.userId, `${to.name} requires an assigned member.`);
+  if (to.milestone === "CANCELLED") {
+    // Same courier safety as the order cancellation: never cancel an order
+    // whose parcel request is in flight or was sent to a courier.
+    const shipment = await Shipment.findOne({ orderId: order._id }).session(session);
+    assert(!(shipment?.lockUntil > new Date()), "A courier request is in progress. Wait and reconcile before cancelling.", 409);
+    assert(!shipment?.creationAttemptedAt, "This order has a courier parcel. Cancel it with the courier first, then use Cancel order.", 409);
+  }
   if (from.requiresApproval)
     assert(can(user, P.workflows.manage) || can(user, P.orders.updateAll), "Approval required from a manager.", 403);
 

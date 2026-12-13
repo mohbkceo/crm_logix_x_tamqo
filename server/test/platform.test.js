@@ -307,6 +307,15 @@ test("configurable workflows enforce required fields, map milestones and keep ve
   moved = ok(await digitalOwner.post(`/api/org/workflows/orders/${digitalOrder._id}/transition`).send({ to: "activation" }));
   assert.equal(moved.status, "DELIVERED");
   assert.equal(moved.fulfillmentStatus, "FULFILLED");
+  // The courier-aware order cancellation also closes the workflow.
+  const cancelled = ok(
+    await digitalOwner.post("/api/orders").send({ customer: { name: "Cancel me", phoneA: "0550000004" }, items: [{ business: "CLOUDLY", catalogItemId: digitalDownload._id, quantity: 1 }], payment: { method: "COD" } }),
+    201,
+  );
+  ok(await digitalOwner.post(`/api/orders/${cancelled._id}/cancel`).send({}));
+  const closed = await runUnscoped(() => Order.findById(cancelled._id).lean());
+  assert.equal(closed.workflow.stage, "cancelled");
+  assert.equal(closed.fulfillmentStatus, "CANCELLED");
   // A new version applies to new orders only.
   const current = (await withOrganization(digital._id, () => Workflow.findOne({ key: "digital_subscription", current: true }).lean()));
   const v2 = ok(
@@ -324,6 +333,22 @@ test("configurable workflows enforce required fields, map milestones and keep ve
     201,
   );
   assert.equal(next.workflow.version, 2);
+});
+
+test("finance summaries separate booked revenue, delivered revenue and cash per brand", async () => {
+  const summary = ok(await digitalOwner.get("/api/org/finance/summary"));
+  const cloudly = summary.brands.find((b) => b.brandCode === "CLOUDLY");
+  assert.equal(cloudly.orders, 3); // includes the cancelled order, which adds no revenue
+  assert.equal(cloudly.bookedRevenue, 25500);
+  assert.equal(cloudly.deliveredRevenue, 13500);
+  assert.equal(summary.cash.paidOnline, 25500);
+  assert.equal(summary.cash.outstanding, 0);
+  const legacy = ok(await legacyAdmin.get("/api/org/finance/summary"));
+  assert.deepEqual(legacy.brands.map((b) => [b.brandCode, b.bookedRevenue]), [["LOGIX", 5000], ["TAMQO", 4000]]);
+  assert.ok(!legacy.brands.some((b) => b.brandCode === "CLOUDLY"));
+  // The historical analytics keep answering for every organization.
+  ok(await digitalOwner.get("/api/analytics/ALL"));
+  ok(await legacyAdmin.get("/api/analytics/PARTNERSHIP"));
 });
 
 test("modules are enforced on the backend and respect plan entitlements and pending work", async () => {
@@ -450,7 +475,7 @@ test("platform administration sees usage, not records, and support access is gra
   assert.equal(denied.status, 403);
   ok(await digitalOwner.post("/api/org/support-access").set("X-Organization-Id", digital._id).send({ email: "platform@ops.test", hours: 2, reason: "Investigate a sync issue" }), 201);
   const read = ok(await platformAdmin.get("/api/orders").set("X-Organization-Id", digital._id));
-  assert.equal((read.items || read.orders || read.data || read).length, 2);
+  assert.equal((read.items || read.orders || read.data || read).length, 3);
   const write = await platformAdmin.post("/api/org/catalog").set("X-Organization-Id", digital._id).send({ brandCode: "CLOUDLY", name: "x", productType: "DIGITAL", price: 1 });
   assert.equal(write.status, 403);
   assert.equal(write.body.error.code, "SUPPORT_READ_ONLY");

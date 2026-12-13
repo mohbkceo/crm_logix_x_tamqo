@@ -9,6 +9,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { P, can, hasBusinessAccess } from "../../access";
+import { isLegacyWorkspace, organizationBrands } from "../providers/OrganizationContext";
 import { PageHeader } from "../../components";
 import {
   allPages,
@@ -60,6 +61,22 @@ const TeamAnalytics = screen(admin, "TeamAnalytics");
 const Employees = screen(admin, "UserManagement");
 const Sessions = screen(admin, "SessionList");
 const Integrations = screen(settings, "Integrations");
+const orgSettings = () => import("../../modules/organization/OrganizationSettings");
+const team = () => import("../../modules/organization/Team");
+const workflows = () => import("../../modules/organization/Workflows");
+const catalogPages = () => import("../../modules/organization/Catalog");
+const OrganizationSettings = screen(orgSettings, "OrganizationSettings");
+const Modules = screen(orgSettings, "Modules");
+const Members = screen(team, "Members");
+const Roles = screen(team, "Roles");
+const Departments = screen(team, "Departments");
+const WorkflowDefinitions = screen(workflows, "WorkflowDefinitions");
+const WorkflowBoard = screen(workflows, "WorkflowBoard");
+const Automations = screen(() => import("../../modules/organization/Automations"), "Automations");
+const CatalogItems = screen(catalogPages, "CatalogItems");
+const Profitability = screen(catalogPages, "Profitability");
+const GenericOrderForm = screen(() => import("../../modules/organization/GenericOrderForm"), "GenericOrderForm");
+const PlatformAdmin = screen(() => import("../../modules/platform/PlatformAdmin"), "PlatformAdmin");
 const Security = screen(settings, "Security");
 
 function Unavailable() {
@@ -163,9 +180,8 @@ export function WorkspaceRoutes({ user, business, compact, onDensityChange }) {
         path="/commercial/orders/new"
         element={guard(
           can(user, P.orders.create) &&
-            (hasBusinessAccess(user, "TAMQO") ||
-              hasBusinessAccess(user, "LOGIX")),
-          <OrderForm />,
+            organizationBrands().some((brand) => hasBusinessAccess(user, brand)),
+          isLegacyWorkspace() ? <OrderForm /> : <GenericOrderForm />,
         )}
       />
       <Route
@@ -178,7 +194,8 @@ export function WorkspaceRoutes({ user, business, compact, onDensityChange }) {
       <Route
         path="/commercial/orders/:id/edit"
         element={guard(
-          permitted([P.orders.updateOwn, P.orders.updateAll]),
+          // Other organizations change orders through their workflow.
+          permitted([P.orders.updateOwn, P.orders.updateAll]) && isLegacyWorkspace(),
           <OrderForm />,
         )}
       />
@@ -329,6 +346,17 @@ export function WorkspaceRoutes({ user, business, compact, onDensityChange }) {
         path="/settings/health"
         element={page("/settings/health", <SystemHealth />)}
       />
+      <Route path="/settings/organization" element={page("/settings/organization", <OrganizationSettings />)} />
+      <Route path="/settings/modules" element={page("/settings/modules", <Modules />)} />
+      <Route path="/settings/workflow-definitions" element={page("/settings/workflow-definitions", <WorkflowDefinitions />)} />
+      <Route path="/settings/automations" element={page("/settings/automations", <Automations />)} />
+      <Route path="/team/members" element={page("/team/members", <Members />)} />
+      <Route path="/team/roles" element={page("/team/roles", <Roles />)} />
+      <Route path="/team/departments" element={page("/team/departments", <Departments />)} />
+      <Route path="/operations/workflows" element={page("/operations/workflows", <WorkflowBoard />)} />
+      <Route path="/catalog/items" element={page("/catalog/items", <CatalogItems />)} />
+      <Route path="/finance/profitability" element={page("/finance/profitability", <Profitability />)} />
+      <Route path="/platform" element={page("/platform", <PlatformAdmin />)} />
       <Route path="/account/profile" element={<Profile />} />
       <Route
         path="/account/sessions"

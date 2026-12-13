@@ -17,7 +17,8 @@ import { OPERATIONAL_ROLES } from '../../shared/tracking.js';
 import { TrackingSetting } from './models/tracking.js';
 import { validateWhatsApp } from './services/profileService.js';
 import { transaction } from './services/orderService.js';
-import { Membership } from './core/tenancy/models.js';
+import { Membership, Brand } from './core/tenancy/models.js';
+import { runUnscoped } from './core/tenancy/context.js';
 import { LEGACY_ORGANIZATION_ID } from './core/tenancy/legacy.js';
 import { resolveOrganization, effectiveUser, organizationSummary } from './core/tenancy/membership.js';
 import { PlatformSetting } from './platform/models.js';
@@ -96,9 +97,13 @@ export async function sessionPayload(req, account) {
   const platformAdmin = account.platformRole === "PLATFORM_ADMIN";
   if (!resolved.organization)
     return { user: account, organization: null, organizations, platformAdmin, onboardingRequired: !resolved.suspended };
+  const brands = await runUnscoped(() =>
+    Brand.find({ organizationId: resolved.organization._id }).sort({ sortOrder: 1, name: 1 }).select("code name color active").lean(),
+  );
   return {
     user: await effectiveUser(account, resolved.membership, resolved.organization),
-    organization: organizationSummary(resolved.organization),
+    organization: { ...organizationSummary(resolved.organization), brands },
+    support: Boolean(resolved.membership.support),
     organizations,
     platformAdmin,
   };
