@@ -4,29 +4,38 @@ import {
   BarChart3,
   Boxes,
   BriefcaseBusiness,
+  Building2,
   ChartNoAxesCombined,
   CircleAlert,
   ClipboardList,
-  PhoneCall,
+  CreditCard,
   Database,
   Gauge,
   Handshake,
-  LayoutDashboard,
+  House,
+  KanbanSquare,
+  Layers,
   ListChecks,
   Package,
+  PackageSearch,
   PenTool,
+  PhoneCall,
   Plug,
   Receipt,
+  Repeat,
+  ServerCog,
   Settings,
   Shield,
+  ShieldCheck,
   ShoppingBag,
+  ToggleLeft,
   Truck,
   UserRoundCog,
   Users,
+  UsersRound,
   Wallet,
   Workflow,
 } from "lucide-react";
-import { Building2, CreditCard, KanbanSquare, Layers, PackageSearch, Repeat, ServerCog, ToggleLeft } from "lucide-react";
 import { P, can, hasBusinessAccess } from "../../access";
 import { hasModule, isLegacyWorkspace, isPlatformAdmin } from "../providers/OrganizationContext";
 
@@ -41,6 +50,9 @@ export const trackingSettings = [
   P["tracking.issueTypes"].manage,
 ];
 const admins = ["ADMIN", "SUPER_ADMIN"];
+// One destination of the workspace. `index` marks the page a section's own
+// navigation item opens; the other pages of the section are listed beneath
+// it while the section is active. Paths never change: they are deep links.
 const entry = (path, label, icon, permissions = [], extra = {}) => ({
   path,
   label,
@@ -48,149 +60,169 @@ const entry = (path, label, icon, permissions = [], extra = {}) => ({
   permissions,
   ...extra,
 });
+
+// Information architecture. Each section: [name, pages, { icon, placement }].
+// Settings pages render inside the settings area rather than the sidebar.
 export const sections = [
   [
-    "Workspace",
+    "Home",
     [
-      entry("/workspace", "Overview", LayoutDashboard),
-      entry("/workspace/my-work", "My Work", ListChecks, [], { work: true }),
-      entry("/workspace/activity", "Activity", Activity, [], { work: true }),
+      entry("/workspace", "Home", House, [], { index: true, keywords: "overview dashboard" }),
+      entry("/workspace/my-work", "My work", ListChecks, [], { work: true, keywords: "queue assigned tasks" }),
+      entry("/workspace/activity", "Activity", Activity, [], { work: true, keywords: "history changes feed" }),
     ],
+    { icon: House },
   ],
   [
-    "Commercial",
+    "Orders",
     [
-      entry("/commercial/orders", "Orders", ShoppingBag, orderRead),
-      entry("/commercial/orders-auto", "Confirmation", PhoneCall, [P.autoOrders.view], { module: "confirmation" }),
-      entry("/commercial/direct-sales", "Direct Sales", BadgeDollarSign, [
+      entry("/commercial/orders", "Orders", ShoppingBag, orderRead, { index: true, keywords: "sales list" }),
+      entry("/commercial/orders-auto", "Confirmation", PhoneCall, [P.autoOrders.view], {
+        module: "confirmation",
+        keywords: "auto orders landing calls confirm",
+      }),
+      entry("/commercial/direct-sales", "Direct sales", BadgeDollarSign, [
         P.sales.viewOwn,
         P.sales.viewAll,
-      ], { module: "directSales" }),
-      entry("/commercial/customers", "Customers", Users, [P.customers.view]),
+      ], { module: "directSales", keywords: "pos counter" }),
       entry(
         "/commercial/subscriptions",
         "Subscriptions",
         ClipboardList,
         orderRead,
-        { business: "TAMQO", module: "subscriptions", legacyOnly: true },
+        { business: "TAMQO", module: "subscriptions", legacyOnly: true, keywords: "activation plans renewals" },
       ),
     ],
+    { icon: ShoppingBag },
   ],
   [
     "Operations",
     [
-      entry("/operations/workflows", "Workflows", KanbanSquare, orderRead, { modern: true }),
+      entry("/operations/workflows", "Workflow board", KanbanSquare, orderRead, { modern: true, keywords: "stages kanban fulfillment" }),
       entry("/operations/design", "Design", PenTool, [P.tracking.view], {
-        business: "LOGIX", module: "design", legacyOnly: true,
+        business: "LOGIX", module: "design", legacyOnly: true, keywords: "tracking preparing",
       }),
       entry("/operations/production", "Production", Boxes, [P.tracking.view], {
-        business: "LOGIX", module: "production", legacyOnly: true,
+        business: "LOGIX", module: "production", legacyOnly: true, keywords: "tracking manufacturing",
       }),
       entry("/operations/delivery", "Delivery", Truck, [P.tracking.view], {
-        business: "LOGIX", module: "delivery", legacyOnly: true,
+        business: "LOGIX", module: "delivery", legacyOnly: true, keywords: "shipping courier abex",
       }),
       entry("/operations/issues", "Issues", CircleAlert, [P.tracking.view], {
         business: "LOGIX", module: "production", legacyOnly: true,
-        and: [P["tracking.issue"].view],
+        and: [P["tracking.issue"].view], keywords: "problems reports",
       }),
     ],
+    { icon: Boxes, aliases: ["/tracking", "/operations/order"] },
+  ],
+  [
+    "Customers",
+    [entry("/commercial/customers", "Customers", Users, [P.customers.view], { index: true, keywords: "clients contacts" })],
+    { icon: Users },
+  ],
+  [
+    "Products",
+    [
+      entry("/catalog/items", "Products & services", PackageSearch, [
+        P.catalog.view,
+        P.catalog.manage,
+      ], { keywords: "catalog items services" }),
+      entry(
+        "/catalog/products",
+        "Physical products",
+        Package,
+        [P.logixProducts.view, P.logixProducts.manage],
+        { business: "LOGIX", legacyOnly: true, keywords: "logix plaques catalog" },
+      ),
+      entry(
+        "/catalog/plans",
+        "Subscription plans",
+        ClipboardList,
+        [P.tamqoPlans.view, P.tamqoPlans.manage],
+        { business: "TAMQO", legacyOnly: true, keywords: "tamqo catalog" },
+      ),
+    ],
+    { icon: Package },
   ],
   [
     "Finance",
     [
-      entry("/finance", "Overview", Wallet, analyticsRead, {
-        and: [P.finance.viewBalance],
+      entry("/finance", "Finance", Wallet, analyticsRead, {
+        and: [P.finance.viewBalance], index: true, keywords: "overview revenue balance",
       }),
       entry(
         "/finance/payments",
-        "Payments & Collections",
+        "Payments & collections",
         BadgeDollarSign,
         orderRead,
-        { and: [P.finance.viewBalance] },
+        { and: [P.finance.viewBalance], keywords: "outstanding cod collected prepaid" },
       ),
-      entry("/finance/expenses", "Expenses", Receipt, [P.expenses.view]),
+      entry("/finance/expenses", "Expenses", Receipt, [P.expenses.view], { keywords: "costs spending" }),
       entry("/finance/profitability", "Profitability", CreditCard, [
         P.finance.viewBalance,
         P.analytics.viewBusiness,
         P.analytics.viewGlobal,
-      ]),
+      ], { keywords: "margin contribution" }),
     ],
+    { icon: Wallet },
   ],
   [
-    "Catalog",
-    [
-      entry(
-        "/catalog/products",
-        "Products",
-        Package,
-        [P.logixProducts.view, P.logixProducts.manage],
-        { business: "LOGIX", legacyOnly: true },
-      ),
-      entry(
-        "/catalog/plans",
-        "Subscription Plans",
-        ClipboardList,
-        [P.tamqoPlans.view, P.tamqoPlans.manage],
-        { business: "TAMQO", legacyOnly: true },
-      ),
-      entry("/catalog/items", "Products & Services", PackageSearch, [
-        P.catalog.view,
-        P.catalog.manage,
-      ]),
-    ],
-  ],
-  [
-    "Intelligence",
+    "Analytics",
     [
       entry(
         "/intelligence/business",
-        "Business Analytics",
+        "Business",
         ChartNoAxesCombined,
         analyticsRead,
+        { index: true, keywords: "reports intelligence kpi" },
       ),
-      entry("/intelligence/sales", "Sales Analytics", BarChart3, analyticsRead),
+      entry("/intelligence/sales", "Sales", BarChart3, analyticsRead, { keywords: "reports" }),
       entry(
         "/intelligence/operations",
-        "Operations Analytics",
+        "Operations",
         Gauge,
         analyticsRead,
+        { keywords: "reports delivery rate" },
       ),
       entry(
         "/intelligence/employees",
-        "Employee Performance",
+        "Employee performance",
         Users,
         analyticsRead,
+        { keywords: "team reports" },
       ),
       entry(
         "/intelligence/partnership",
         "Partnership",
         Handshake,
         analyticsRead,
-        { and: [P.partnership.view], business: "PARTNERSHIP", module: "partnerships" },
+        { and: [P.partnership.view], business: "PARTNERSHIP", module: "partnerships", keywords: "shared orders" },
       ),
     ],
+    { icon: BarChart3 },
   ],
   [
     "Team",
     [
-      entry("/team/members", "Members", Users, [P.members.view, P.members.manage]),
+      entry("/team/members", "Members", UsersRound, [P.members.view, P.members.manage], { index: true, keywords: "people invite staff" }),
       entry(
         "/organization/employees",
         "Employees",
         BriefcaseBusiness,
         [P.users.view],
-        { roles: admins, legacyOnly: true },
+        { roles: admins, legacyOnly: true, keywords: "users accounts staff" },
       ),
       entry(
         "/organization/permissions",
-        "Legacy Permissions",
+        "Legacy permissions",
         UserRoundCog,
         [P.users.view],
-        { roles: admins, and: [P.users.permissions], legacyOnly: true },
+        { roles: admins, and: [P.users.permissions], legacyOnly: true, keywords: "access" },
       ),
-      entry("/team/roles", "Roles & Permissions", Shield, [P.roles.manage]),
-      entry("/team/departments", "Departments", Layers, [P.members.view, P.members.manage]),
+      entry("/team/roles", "Roles & permissions", Shield, [P.roles.manage], { keywords: "access" }),
+      entry("/team/departments", "Departments", Layers, [P.members.view, P.members.manage], { keywords: "teams" }),
     ],
+    { icon: UsersRound },
   ],
   [
     "Settings",
@@ -201,23 +233,41 @@ export const sections = [
         P.wilayas.view,
         P.wilayas.manage,
         P.settings.manage,
-      ]),
-      entry("/settings/organization", "Organization & Brands", Building2, [
+      ], {
+        description: "Order sources, shipping regions and default business settings.",
+        keywords: "sources wilayas shipping prices",
+      }),
+      entry("/settings/organization", "Organization & brands", Building2, [
         P.organization.view,
         P.organization.manage,
-      ]),
-      entry("/settings/modules", "Modules", ToggleLeft, [P.organization.manage]),
-      entry("/settings/workflows", "Production Workflow", Workflow, trackingSettings, {
+      ], {
+        description: "Company profile, currency, brands and locations.",
+        keywords: "company brand locations",
+      }),
+      entry("/settings/modules", "Modules", ToggleLeft, [P.organization.manage], {
+        description: "Turn platform capabilities on or off for this organization.",
+        keywords: "features enable disable",
+      }),
+      entry("/settings/workflows", "Production workflow", Workflow, trackingSettings, {
         roles: admins, legacyOnly: true,
+        description: "Tracking stages, issue types and readiness rules for production.",
+        keywords: "tracking issue types",
       }),
       entry("/settings/workflow-definitions", "Workflows", Workflow, [
         P.workflows.view,
         P.workflows.manage,
-      ]),
+      ], {
+        description: "Stages, approvals and requirements orders move through.",
+        keywords: "stages pipeline",
+      }),
       entry("/settings/automations", "Automations", Repeat, [
         P.automations.view,
         P.automations.manage,
-      ], { module: "automations" }),
+      ], {
+        module: "automations",
+        description: "Rules that react to order events with predefined actions.",
+        keywords: "rules triggers webhooks",
+      }),
       entry("/settings/integrations", "Integrations", Plug, [
         P.meta.manage,
         P.meta.view,
@@ -226,23 +276,40 @@ export const sections = [
         P.landingPages.manage,
         P.settings.view,
         P.deliveryAgencies.view,
-      ]),
-      entry("/settings/data", "Data Management", Database, [], { data: true }),
+      ], {
+        description: "Delivery providers, Telegram, media storage, Meta tracking and landing pages.",
+        keywords: "abex telegram meta pixel cloudinary shopify delivery agencies webhooks",
+      }),
+      entry("/settings/data", "Data management", Database, [], {
+        data: true,
+        description: "Import external orders and export reports.",
+        keywords: "import export excel",
+      }),
       entry(
         "/settings/security",
         "Security",
-        Shield,
+        ShieldCheck,
         [P.audit.view, P.sessions.viewOwn],
-        { alternateRole: "SUPER_ADMIN" },
+        {
+          alternateRole: "SUPER_ADMIN",
+          description: "Sessions, registration keys and the audit log.",
+          keywords: "audit sessions registration",
+        },
       ),
-      entry("/settings/health", "System Health", Activity, [
+      entry("/settings/health", "System health", Activity, [
         P.deliverySync.view,
-      ], { module: "delivery", legacyOnly: true }),
+      ], {
+        module: "delivery", legacyOnly: true,
+        description: "Delivery synchronization runs and courier webhook events.",
+        keywords: "sync logs webhooks",
+      }),
     ],
+    { icon: Settings, placement: "settings" },
   ],
   [
     "Platform",
-    [entry("/platform", "Platform administration", ServerCog, [], { platform: true })],
+    [entry("/platform", "Platform administration", ServerCog, [], { platform: true, index: true })],
+    { icon: ServerCog, placement: "footer" },
   ],
 ];
 
@@ -289,4 +356,34 @@ export function activePage(pathname) {
     .find(
       (page) => pathname === page.path || pathname.startsWith(page.path + "/"),
     );
+}
+
+// Sections as the sidebar shows them for this user and business context:
+// only permitted pages, the section item opening its index page (or the
+// first permitted page), and the remaining pages as sub-items.
+export function visibleSections(user, context) {
+  return sections
+    .map(([name, pages, meta]) => {
+      const permitted = pages.filter((page) => mayOpen(user, page, context));
+      if (!permitted.length) return null;
+      const main = permitted.find((page) => page.index) || null;
+      return {
+        name,
+        icon: meta.icon,
+        placement: meta.placement || "main",
+        pages: permitted,
+        to: (main || permitted[0]).path,
+        main,
+        aliases: meta.aliases || [],
+        children: permitted.length > 1 ? permitted.filter((page) => page !== main) : [],
+      };
+    })
+    .filter(Boolean);
+}
+
+// Settings pages available to this user, in display order.
+export function settingsPages(user, context) {
+  return sections
+    .find(([name]) => name === "Settings")[1]
+    .filter((page) => mayOpen(user, page, context));
 }

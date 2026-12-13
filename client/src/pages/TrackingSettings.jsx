@@ -59,7 +59,7 @@ export function TrackingSettings() {
   return (
     <>
       <PageHeader
-        eyebrow="SETTINGS / TRACKING"
+       
         title="Tracking settings"
         description="Issue types, operational roles and employee contact requirements."
       />

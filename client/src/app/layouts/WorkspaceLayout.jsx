@@ -1,27 +1,43 @@
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import {
-  ChevronDown,
-  Command,
+  CircleUserRound,
   LogOut,
-  PanelLeftClose,
-  PanelLeftOpen,
+  Menu,
+  MonitorSmartphone,
   Plus,
   Search,
+  Settings as SettingsIcon,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { ConfigContext, useApi } from "../../api";
-import { ErrorBox, Loading } from "../../components";
+import { ErrorBox, Loading, Popover, ToastProvider } from "../../components";
 import { UserContext, P, can } from "../../access";
 import {
   BusinessProvider,
   businessLabels,
   useBusiness,
 } from "../providers/BusinessContext";
-import { activePage, mayOpen, sections } from "../navigation/sections";
+import {
+  activePage,
+  mayOpen,
+  settingsPages,
+  visibleSections,
+} from "../navigation/sections";
 import { CommandMenu } from "../navigation/CommandMenu";
 import { WorkspaceRoutes } from "../router/WorkspaceRoutes";
+import { SettingsLayout } from "./SettingsLayout";
 import { useOrganization } from "../providers/OrganizationContext";
+
+const initials = (name = "") =>
+  name
+    .split(/[\s×x&]+/i)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join("")
+    .toUpperCase() || "W";
 
 // Organization switcher. Switching remounts the workspace: nothing from the
 // previous organization (state, caches, selections, pending requests) remains.
@@ -60,41 +76,42 @@ function OrganizationSwitcher() {
 
 const mobileQuery = "(max-width: 760px)";
 
-function NavigationGroup({ name, pages, activeGroup, pathname }) {
-  const [opened, setOpened] = useState(null);
-  const active = name === activeGroup;
-  const open =
-    opened ??
-    (active || ["Workspace", "Commercial", "Operations"].includes(name));
-  useEffect(() => {
-    if (active) setOpened(true);
-  }, [active, pathname]);
+// One sidebar section. Its sub-pages are listed only while the section is
+// active, as in Shopify Admin: the sidebar stays short and predictable.
+function NavigationSection({ section, pathname }) {
+  const Icon = section.icon;
+  const within = (path) => pathname === path || pathname.startsWith(path + "/");
+  const inSection =
+    section.pages.some((page) => within(page.path)) || section.aliases.some(within);
+  const onMain =
+    section.main &&
+    (pathname === section.main.path ||
+      (pathname.startsWith(section.main.path + "/") &&
+        !section.children.some(
+          (child) => pathname === child.path || pathname.startsWith(child.path + "/"),
+        )));
   return (
-    <div className="erp-navigation-group">
-      <button
-        className="erp-nav-group"
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpened(!open)}
+    <li>
+      <Link
+        to={section.to}
+        className={`erp-nav-item${inSection ? " section-active" : ""}${onMain ? " current" : ""}`}
+        aria-current={onMain ? "page" : undefined}
       >
-        <span>{name}</span>
-        <ChevronDown size={13} aria-hidden="true" />
-      </button>
-      {open && (
-        <nav aria-label={name}>
-          {pages.map(({ path, label, icon: Icon }) => (
-            <NavLink
-              key={path}
-              to={path}
-              end={path === "/workspace" || path === "/finance"}
-            >
-              <Icon size={16} aria-hidden="true" />
-              <span>{label}</span>
-            </NavLink>
+        <Icon size={18} aria-hidden="true" />
+        <span>{section.name}</span>
+      </Link>
+      {inSection && section.children.length > 0 && (
+        <ul className="erp-nav-sub" aria-label={section.name}>
+          {section.children.map((page) => (
+            <li key={page.path}>
+              <NavLink to={page.path} end={page.path === "/finance"}>
+                {page.label}
+              </NavLink>
+            </li>
           ))}
-        </nav>
+        </ul>
       )}
-    </div>
+    </li>
   );
 }
 
@@ -117,10 +134,13 @@ function Shell({ user, logout }) {
   );
   const sidebarRef = useRef(null);
   const toggleRef = useRef(null);
-  const accountRef = useRef(null);
-  const orderForm = /^\/(commercial\/)?orders\/(new|[^/]+\/edit)$/.test(
+  const ordersArea = /^\/(commercial\/)?orders(\/(new|[^/]+\/edit))?$/.test(
     location.pathname,
   );
+  const settingsHome = location.pathname === "/settings";
+  const settingsArea = settingsHome || location.pathname.startsWith("/settings/");
+  const sections = visibleSections(user, business);
+  const settings = settingsPages(user, business);
 
   useEffect(() => {
     const media = window.matchMedia(mobileQuery);
@@ -131,7 +151,8 @@ function Shell({ user, logout }) {
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, []);
-  useEffect(() => {
+  // Registered before paint: the shortcut works as soon as the shell shows.
+  useLayoutEffect(() => {
     function onKey(event) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -183,99 +204,30 @@ function Shell({ user, logout }) {
     localStorage.setItem(`erp.compact.${user._id}`, String(value));
     setCompact(value);
   }
-  const area =
-    currentPage?.group ||
-    (location.pathname.startsWith("/operations") ||
-    location.pathname === "/tracking"
-      ? "Operations"
-      : "Account");
-  const subpage = orderForm
-    ? location.pathname.endsWith("/new")
-      ? "New order"
-      : "Edit order"
-    : active &&
-        location.pathname !== active.path &&
-        active.path === "/commercial/orders"
-      ? "Order details"
-      : null;
+  const contextLabel =
+    business === "ALL" ? null : businessLabels[business];
+  const canCreate =
+    options.length > 1 && can(user, P.orders.create) && !ordersArea;
+  const routes = (
+    <WorkspaceRoutes
+      user={user}
+      business={business}
+      compact={compact}
+      onDensityChange={changeDensity}
+    />
+  );
 
   return (
     <ConfigContext.Provider value={configuration}>
-      <div
-        className={`app-shell erp-shell ${collapsed ? "collapsed" : ""}${compact ? " erp-compact" : ""}`}
-      >
-        <a className="skip-link" href="#workspace-content">
-          Skip to content
-        </a>
-        {mobile && !collapsed && (
-          <button
-            className="nav-backdrop"
-            aria-label="Dismiss navigation"
-            tabIndex={-1}
-            onClick={() => setCollapsed(true)}
-          />
-        )}
-        <aside
-          className="sidebar"
-          id="workspace-navigation"
-          ref={sidebarRef}
-          aria-label="Workspace navigation"
-          role={mobile && !collapsed ? "dialog" : undefined}
-          aria-modal={mobile && !collapsed ? true : undefined}
-          inert={collapsed}
-          onClick={(event) => {
-            if (mobile && event.target.closest("a")) setCollapsed(true);
-          }}
+      <ToastProvider>
+        <div
+          className={`app-shell erp-shell ${collapsed ? "collapsed" : ""}${compact ? " erp-compact" : ""}`}
         >
-          <button
-            className="icon-button nav-close"
-            aria-label="Close navigation"
-            onClick={() => setCollapsed(true)}
-          >
-            <X size={18} />
-          </button>
-          <Link className="brand" to="/workspace">
-            <span className="brand-symbol">
-              <Command size={17} />
-            </span>
-            <strong>{organization.name}</strong>
-          </Link>
-          <OrganizationSwitcher />
-          <label className="erp-business">
-            <span>{organization.legacy ? "Business context" : "Brand"}</span>
-            <select
-              value={business}
-              onChange={(event) => changeBusiness(event.target.value)}
-            >
-              {options.map((option) => (
-                <option key={option} value={option}>
-                  {businessLabels[option]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="erp-navigation">
-            {sections.map(([name, items]) => {
-              const pages = items.filter((entry) =>
-                mayOpen(user, entry, business),
-              );
-              return (
-                pages.length > 0 && (
-                  <NavigationGroup
-                    key={name}
-                    name={name}
-                    pages={pages}
-                    activeGroup={area}
-                    pathname={location.pathname}
-                  />
-                )
-              );
-            })}
-          </div>
-        </aside>
-        <div className="main-shell" inert={mobile && !collapsed}>
+          <a className="skip-link" href="#workspace-content">
+            Skip to content
+          </a>
           <header className="topbar">
-            <div className="erp-topbar-start">
+            <div className="topbar-start">
               <button
                 className="icon-button"
                 aria-label="Toggle navigation"
@@ -284,138 +236,198 @@ function Shell({ user, logout }) {
                 ref={toggleRef}
                 onClick={() => setCollapsed(!collapsed)}
               >
-                {collapsed ? (
-                  <PanelLeftOpen size={18} />
-                ) : (
-                  <PanelLeftClose size={18} />
-                )}
+                <Menu size={18} />
               </button>
-              <span className="erp-mobile-context">
-                {business === "ALL"
-                  ? "All businesses"
-                  : businessLabels[business]}
-              </span>
-              <div
-                className="breadcrumb erp-breadcrumb"
-                aria-label="Breadcrumb"
-              >
-                <span>{area}</span>
-                {active && (
-                  <>
-                    {" "}
-                    /{" "}
-                    {subpage ? (
-                      <Link to={active.path}>{active.label}</Link>
-                    ) : (
-                      <b>{active.label}</b>
-                    )}
-                  </>
-                )}
-                {subpage && (
-                  <>
-                    {" "}
-                    / <b>{subpage}</b>
-                  </>
-                )}
-              </div>
+              <Link className="brand" to="/workspace" title={organization.name}>
+                <span className="brand-symbol" aria-hidden="true">
+                  {initials(organization.name)}
+                </span>
+                <strong>{organization.name}</strong>
+              </Link>
             </div>
-            <div className="erp-topbar-actions">
-              <button
-                className="erp-search-trigger"
-                aria-label="Search workspace"
-                onClick={() => setSearchOpen(true)}
+            <button
+              className="erp-search-trigger"
+              aria-label="Search workspace"
+              aria-keyshortcuts="Control+K Meta+K"
+              onClick={() => setSearchOpen(true)}
+            >
+              <Search size={16} aria-hidden="true" />
+              <span>
+                Search{contextLabel ? ` in ${contextLabel}` : ""}
+              </span>
+              <kbd>Ctrl K</kbd>
+            </button>
+            <div className="topbar-end">
+              {canCreate && (
+                <Link
+                  className="primary small erp-create"
+                  to="/commercial/orders/new"
+                  aria-label="Create order"
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  <span>Create order</span>
+                </Link>
+              )}
+              <Popover
+                className="erp-account"
+                label={`${user.name}, Account menu`}
+                trigger={
+                  <>
+                    <span className="avatar" aria-hidden="true">
+                      {initials(user.name)}
+                    </span>
+                    <span className="erp-account-name">{user.name}</span>
+                  </>
+                }
               >
-                <Search size={16} />
-                <span>Search</span>
-                <kbd>Ctrl K</kbd>
-              </button>
-              {!orderForm &&
-                options.length > 1 &&
-                can(user, P.orders.create) && (
-                  <Link
-                    className="primary small erp-create"
-                    to="/commercial/orders/new"
-                    aria-label="Create order"
-                  >
-                    <Plus size={15} />
-                    <span>Create order</span>
+                <div className="erp-account-head">
+                  <strong>{user.name}</strong>
+                  <small>{user.email || organization.name}</small>
+                </div>
+                <Link to="/account/profile">
+                  <CircleUserRound size={16} aria-hidden="true" /> My Profile
+                </Link>
+                {can(user, P.sessions.viewOwn) && (
+                  <Link to="/account/sessions">
+                    <MonitorSmartphone size={16} aria-hidden="true" /> My Sessions
                   </Link>
                 )}
-              <details
-                className="erp-account"
-                ref={accountRef}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    accountRef.current.open = false;
-                    accountRef.current.querySelector("summary")?.focus();
-                  }
-                }}
-              >
-                <summary aria-label="Account menu">
-                  <span className="avatar">
-                    {user.name?.slice(0, 1) || "U"}
-                  </span>
-                  <ChevronDown size={13} />
-                </summary>
-                <div
-                  className="erp-account-menu"
-                  onClick={(event) => {
-                    if (event.target.closest("a"))
-                      accountRef.current.open = false;
-                  }}
-                >
-                  <strong>{user.name}</strong>
-                  <Link to="/account/profile">My Profile</Link>
-                  {can(user, P.sessions.viewOwn) && (
-                    <Link to="/account/sessions">My Sessions</Link>
-                  )}
-                  <Link to="/account/preferences">Preferences</Link>
-                  {(platformAdmin || !organization.legacy) && (
-                    <button type="button" onClick={createOrganization}>
-                      <Plus size={15} /> Create organization
+                <Link to="/account/preferences">
+                  <SlidersHorizontal size={16} aria-hidden="true" /> Preferences
+                </Link>
+                {(platformAdmin || !organization.legacy) && (
+                  <button type="button" onClick={createOrganization}>
+                    <Plus size={16} aria-hidden="true" /> Create organization
+                  </button>
+                )}
+                {!user.development && (
+                  <>
+                    <hr />
+                    <button type="button" onClick={logout}>
+                      <LogOut size={16} aria-hidden="true" /> Sign Out
                     </button>
-                  )}
-                  {!user.development && (
-                    <button onClick={logout}>
-                      <LogOut size={15} /> Sign Out
-                    </button>
-                  )}
-                </div>
-              </details>
+                  </>
+                )}
+              </Popover>
             </div>
           </header>
-          <main id="workspace-content" tabIndex={-1}>
-            {support && (
-              <p className="note warning" role="status">
-                Read-only support access to {organization.name}. Every request is audited.
-              </p>
-            )}
-            {profilePolicy.data?.requireWhatsApp && !user.whatsappPhone && (
-              <p className="note">
-                Complete your WhatsApp contact in{" "}
-                <Link className="text-link" to="/account/profile">
-                  My Profile
-                </Link>
-                .
-              </p>
-            )}
-            <ErrorBox error={configuration.error} />
-            {configuration.loading && !configuration.data ? (
-              <Loading />
-            ) : (
-              <Suspense fallback={<Loading />}>
-                <WorkspaceRoutes
-                  user={user}
-                  business={business}
-                  compact={compact}
-                  onDensityChange={changeDensity}
-                />
-              </Suspense>
-            )}
-          </main>
+          {mobile && !collapsed && (
+            <button
+              className="nav-backdrop"
+              aria-label="Dismiss navigation"
+              tabIndex={-1}
+              onClick={() => setCollapsed(true)}
+            />
+          )}
+          <aside
+            className="sidebar"
+            id="workspace-navigation"
+            ref={sidebarRef}
+            aria-label="Workspace navigation"
+            role={mobile && !collapsed ? "dialog" : undefined}
+            aria-modal={mobile && !collapsed ? true : undefined}
+            inert={collapsed}
+            onClick={(event) => {
+              if (mobile && event.target.closest("a")) setCollapsed(true);
+            }}
+          >
+            <button
+              className="icon-button nav-close"
+              aria-label="Close navigation"
+              onClick={() => setCollapsed(true)}
+            >
+              <X size={18} />
+            </button>
+            <div className="erp-context">
+              <OrganizationSwitcher />
+              {options.length > 1 && (
+                <label className="erp-business">
+                  <span>{organization.legacy ? "Business context" : "Brand"}</span>
+                  <select
+                    value={business}
+                    onChange={(event) => changeBusiness(event.target.value)}
+                  >
+                    {options.map((option) => (
+                      <option key={option} value={option}>
+                        {businessLabels[option]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            <nav className="erp-navigation" aria-label="Main">
+              <ul>
+                {sections
+                  .filter((section) => section.placement === "main")
+                  .map((section) => (
+                    <NavigationSection
+                      key={section.name}
+                      section={section}
+                      pathname={location.pathname}
+                    />
+                  ))}
+              </ul>
+            </nav>
+            <nav className="erp-nav-footer" aria-label="Administration">
+              <ul>
+                {settings.length > 0 && (
+                  <li>
+                    <Link
+                      to="/settings"
+                      className={`erp-nav-item${settingsArea ? " section-active current" : ""}`}
+                      aria-current={settingsArea ? "page" : undefined}
+                    >
+                      <SettingsIcon size={18} aria-hidden="true" />
+                      <span>Settings</span>
+                    </Link>
+                  </li>
+                )}
+                {sections
+                  .filter((section) => section.placement === "footer")
+                  .map((section) => (
+                    <NavigationSection
+                      key={section.name}
+                      section={section}
+                      pathname={location.pathname}
+                    />
+                  ))}
+              </ul>
+            </nav>
+          </aside>
+          <div className="main-shell" inert={mobile && !collapsed}>
+            <main id="workspace-content" tabIndex={-1}>
+              {support && (
+                <p className="note warning" role="status">
+                  Read-only support access to {organization.name}. Every request is audited.
+                </p>
+              )}
+              {profilePolicy.data?.requireWhatsApp && !user.whatsappPhone && (
+                <p className="note">
+                  Complete your WhatsApp contact in{" "}
+                  <Link className="text-link" to="/account/profile">
+                    My Profile
+                  </Link>
+                  .
+                </p>
+              )}
+              <ErrorBox error={configuration.error} />
+              {configuration.loading && !configuration.data ? (
+                <Loading />
+              ) : (
+                <Suspense fallback={<Loading />}>
+                  {settingsArea && !settingsHome ? (
+                    <SettingsLayout pages={settings}>{routes}</SettingsLayout>
+                  ) : (
+                    routes
+                  )}
+                </Suspense>
+              )}
+            </main>
+          </div>
+          {searchOpen && <CommandMenu onClose={() => setSearchOpen(false)} />}
         </div>
-        {searchOpen && <CommandMenu onClose={() => setSearchOpen(false)} />}
-      </div>
+      </ToastProvider>
     </ConfigContext.Provider>
   );
 }

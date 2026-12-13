@@ -37,7 +37,7 @@ import { organizationContext, moduleGuard } from "./core/tenancy/middleware.js";
 import { accountOrganizationRoutes, organizationRoutes } from "./modules/organizations/routes.js";
 import { platformRoutes } from "./platform/routes.js";
 import { createTelegramWebhookRouter, webhookHooks } from "./services/notifications/telegram/telegramWebhook.js";
-import { P, can, requirePermission } from "./authorization.js";
+import { P, can, organizationBrands, requirePermission } from "./authorization.js";
 import { deliveryService } from "./services/delivery/deliveryService.js";
 import { audit } from "./models/security.js";
 import { deliveryStatusMapping } from "./services/delivery/deliveryStatusMapper.js";
@@ -129,8 +129,10 @@ app.get("/api/analytics/:scope", async (req, res) => {
   if (req.query.export)
     assert(can(req.user, P.analytics.export), "Export permission denied", 403);
   const scope = req.params.scope.toUpperCase();
+  // All brands, shared (partnership) orders, or one brand of the current
+  // organization (LOGIX and TAMQO in the legacy workspace).
   assert(
-    ["ALL", "TAMQO", "LOGIX", "PARTNERSHIP"].includes(scope),
+    ["ALL", "PARTNERSHIP"].includes(scope) || organizationBrands(req.user).includes(scope),
     "Unknown business",
     404,
   );

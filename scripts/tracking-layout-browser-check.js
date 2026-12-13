@@ -103,6 +103,9 @@ try {
           businessAccess: ["LOGIX"],
           operationalRoles: [],
         },
+        // The legacy workspace: every module, Logix and Tamqo brands.
+        organization: { _id: "legacy", name: "Logix × Tamqo", legacy: true, currency: "DZD" },
+        organizations: [],
       };
     else if (url.pathname === "/api/tracking/employees") data = [];
     else if (url.pathname === "/api/tracking/issue-types")

@@ -33,9 +33,15 @@
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 12px;
 }
+.panel > .module-grid,
+.panel > .module-list {
+  margin: 0;
+  padding: var(--p-space-2) var(--p-space-4) var(--p-space-4);
+}
 .module-grid li {
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--p-border-secondary);
+  border-radius: var(--p-radius);
+  background: var(--p-surface-secondary);
   padding: 12px;
   display: grid;
   gap: 6px;
@@ -46,10 +52,6 @@
 .form-grid.inline {
   align-items: end;
   margin-top: 12px;
-}
-.note.warning {
-  border-color: #f59e0b;
-  background: #fffbeb;
 }
 .invite-link {
   display: block;
@@ -104,7 +106,7 @@
   font-weight: 600;
 }
 .onboarding-steps .done {
-  color: #15803d;
+  color: var(--p-tone-success-text);
 }
 .template-grid {
   display: grid;
@@ -132,7 +134,7 @@
   box-shadow: inset 0 0 0 1px var(--ink);
 }
 .template-card:focus-within {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--p-focus);
   outline-offset: 2px;
 }
 .onboarding-actions,
@@ -202,8 +204,8 @@
   color: var(--muted);
 }
 .workflow-progress li.done {
-  color: #15803d;
-  border-color: #bbf7d0;
+  color: var(--p-tone-success-text);
+  border-color: var(--p-banner-success-border);
 }
 .workflow-progress li.active {
   color: #fff;
@@ -244,4 +246,29 @@
   max-width: 1200px;
   margin: 0 auto;
   padding: 24px;
+}
+
+/* Generic order form: one row per line item. */
+.order-line {
+  grid-template-columns: minmax(180px, 2fr) minmax(70px, 0.6fr) minmax(110px, 1fr) auto auto;
+  align-items: end;
+  padding-block: var(--p-space-2);
+}
+.order-line + .order-line {
+  border-top: 1px solid var(--p-border-secondary);
+}
+.order-line .line-total {
+  min-height: var(--p-control-height);
+  display: inline-flex;
+  align-items: center;
+  font-weight: var(--p-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  .order-line {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .order-line > .field:first-child {
+    grid-column: 1 / -1;
+  }
 }

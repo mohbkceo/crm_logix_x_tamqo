@@ -75,15 +75,17 @@ export function GenericOrderForm() {
 
   return (
     <form onSubmit={submit} aria-busy={busy}>
-      <PageHeader eyebrow="Sales" title="New order" description={`${organization.name} · amounts in ${organization.currency}`}>
-        <button className="primary" disabled={busy || !lines.every((l) => l.item)}>{busy ? "Saving…" : "Create order"}</button>
-      </PageHeader>
+      <PageHeader
+        back={{ to: "/commercial/orders", label: "Orders" }}
+        title="New order"
+        description={`${organization.name} · amounts in ${organization.currency}`}
+      />
       <ErrorBox error={error || catalog.error} />
       <div className="order-form-layout">
         <div>
-          <Panel title="Items">
+          <Panel title="Items" subtitle="Unit prices default to the catalog price.">
             {form.items.map((line, i) => (
-              <div className="form-grid inline" key={i}>
+              <div className="form-grid order-line" key={i}>
                 <Field label="Product or service">
                   <select required value={line.catalogItemId} onChange={(e) => setLine(i, { catalogItemId: e.target.value, unitPrice: "" })}>
                     <option value="">Choose an item</option>
@@ -95,12 +97,14 @@ export function GenericOrderForm() {
                   </select>
                 </Field>
                 <Field label="Quantity"><input type="number" min={1} required value={line.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} /></Field>
-                <Field label="Unit price" hint="Leave empty for the catalog price."><input type="number" min={0} step="0.01" value={line.unitPrice} placeholder={lines[i].item ? String(lines[i].item.price) : ""} onChange={(e) => setLine(i, { unitPrice: e.target.value })} /></Field>
-                <span className="line-total">{money(lines[i].subtotal)}</span>
-                {form.items.length > 1 && <button type="button" aria-label="Remove item" onClick={() => setForm((f) => ({ ...f, items: f.items.filter((_, j) => j !== i) }))}><Trash2 size={14} /></button>}
+                <Field label="Unit price"><input type="number" min={0} step="0.01" value={line.unitPrice} placeholder={lines[i].item ? String(lines[i].item.price) : ""} onChange={(e) => setLine(i, { unitPrice: e.target.value })} /></Field>
+                <span className="line-total" aria-label="Line total">{money(lines[i].subtotal)}</span>
+                {form.items.length > 1 && <button type="button" className="icon-button" aria-label="Remove item" onClick={() => setForm((f) => ({ ...f, items: f.items.filter((_, j) => j !== i) }))}><Trash2 size={14} /></button>}
               </div>
             ))}
-            <button type="button" onClick={() => setForm((f) => ({ ...f, items: [...f.items, { catalogItemId: "", quantity: 1, unitPrice: "" }] }))}><Plus size={14} /> Add item</button>
+            <div className="panel-footer" style={{ justifyContent: "flex-start" }}>
+              <button type="button" onClick={() => setForm((f) => ({ ...f, items: [...f.items, { catalogItemId: "", quantity: 1, unitPrice: "" }] }))}><Plus size={14} /> Add item</button>
+            </div>
           </Panel>
           <Panel title="Customer">
             <div className="form-grid">
@@ -133,6 +137,7 @@ export function GenericOrderForm() {
         </div>
         <div>
           <Panel title="Payment">
+            <div className="modal-body">
             <Field label="Method">
               <select value={form.payment.method} onChange={(e) => set("payment.method", e.target.value)}>
                 <option value="COD">Pay on delivery / later</option>
@@ -153,6 +158,10 @@ export function GenericOrderForm() {
               {ships && <><dt>Delivery</dt><dd>{form.deliveryCharged === "" ? "Agency rate" : money(delivery)}</dd></>}
               <dt>Total</dt><dd><strong>{money(total)}</strong></dd>
             </dl>
+            </div>
+            <div className="panel-footer">
+              <button className="primary" disabled={busy || !lines.every((l) => l.item)}>{busy ? "Saving…" : "Create order"}</button>
+            </div>
           </Panel>
         </div>
       </div>

@@ -40,7 +40,7 @@ export function Automations() {
     });
   return (
     <>
-      <PageHeader eyebrow="Settings" title="Automations" description="When something happens, check conditions, then run predefined actions. Each action runs once per event.">
+      <PageHeader title="Automations" description="When something happens, check conditions, then run predefined actions. Each action runs once per event.">
         {manage && <button className="primary" onClick={() => setEditing({ name: "", trigger: "order.created", conditions: [], actions: [{ type: "ORDER_NOTE", config: { text: "" } }], active: true })}><Plus size={15} /> New automation</button>}
       </PageHeader>
       <ErrorBox error={error || list.error} />

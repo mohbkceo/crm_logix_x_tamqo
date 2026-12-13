@@ -15,8 +15,11 @@ const PlatformAdmin = lazy(() =>
 import { ErrorBox, Loading, Field } from "./components";
 import { WorkspaceLayout } from "./app/layouts/WorkspaceLayout";
 import "./styles.css";
-import "./app/layouts/workspace.css";
 import "./modules/organization/organization.css";
+// Design system last: tokens, shared components, then the application shell.
+import "./app/theme/tokens.css";
+import "./app/theme/components.css";
+import "./app/layouts/workspace.css";
 
 function Login({ reload }) {
   const profilePolicy = useApi('/auth/profile-policy');

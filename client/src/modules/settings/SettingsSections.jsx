@@ -8,17 +8,19 @@ import { TelegramSettings } from "../../pages/TelegramSettings";
 import { MetaSettings } from "../../pages/MetaSettings";
 import { AuditView, RegistrationSettings } from "../../pages/Administration";
 import { ImportData } from "../../pages/ImportData";
-import { analyticsRead } from "../../app/navigation/sections";
+import { allPages, analyticsRead } from "../../app/navigation/sections";
 
-function SettingsTabs({ title, options, children }) {
+// A settings page with category tabs. The description says what the page
+// controls (from the navigation definition of `path`).
+function SettingsTabs({ title, path, options, children }) {
   const [search, setSearch] = useSearchParams();
   const tab = options.some(([key]) => key === search.get("tab"))
     ? search.get("tab")
     : options[0]?.[0];
   return (
     <>
-      <PageHeader title={title} />
-      <div className="tabs erp-tabs" role="group" aria-label={title}>
+      <PageHeader title={title} description={allPages[path]?.description} />
+      {options.length > 1 && <div className="tabs erp-tabs" role="group" aria-label={title}>
         {options.map(([key, label]) => (
           <button
             key={key}
@@ -35,7 +37,7 @@ function SettingsTabs({ title, options, children }) {
             {label}
           </button>
         ))}
-      </div>
+      </div>}
       {children(tab)}
     </>
   );
@@ -84,7 +86,7 @@ export function Integrations() {
       : []),
   ];
   return (
-    <SettingsTabs title="Integrations" options={options}>
+    <SettingsTabs title="Integrations" path="/settings/integrations" options={options}>
       {(tab) =>
         ({
           meta: <MetaSettings />,
@@ -106,7 +108,7 @@ export function Security() {
     ...(can(user, P.sessions.viewOwn) ? [["sessions", "Sessions"]] : []),
   ];
   return (
-    <SettingsTabs title="Security" options={options}>
+    <SettingsTabs title="Security" path="/settings/security" options={options}>
       {(tab) =>
         ({
           audit: <AuditView heading="h2" />,
@@ -145,7 +147,7 @@ export function DataManagement() {
     ...(exports ? [["exports", "Report exports"]] : []),
   ];
   return (
-    <SettingsTabs title="Data Management" options={options}>
+    <SettingsTabs title="Data management" path="/settings/data" options={options}>
       {(tab) =>
         tab === "imports" ? (
           <ImportData heading="h2" />

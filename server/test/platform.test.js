@@ -366,6 +366,56 @@ test("expenses, expense categories and direct sales accept the organization's ow
   assert.ok(!(legacyExpenses.items || legacyExpenses).some((e) => e.business === "CLOUDLY"));
 });
 
+test("analytics answer for one brand of an organization, and only for its own brands", async () => {
+  // A single-brand organization: the brand scope covers every order.
+  const all = ok(await digitalOwner.get("/api/analytics/all?period=30d"));
+  const cloudly = ok(await digitalOwner.get("/api/analytics/cloudly?period=30d"));
+  assert.ok(cloudly.metrics.totalOrders > 0);
+  for (const key of ["totalOrders", "grossSales", "netSales", "totalRefunded", "averageOrderValue"])
+    assert.equal(cloudly.metrics[key], all.metrics[key], key);
+  // Brands of another organization and the legacy business codes are unknown here.
+  for (const code of ["ATLAS", "LOGIX", "TAMQO"])
+    assert.equal((await digitalOwner.get(`/api/analytics/${code}?period=30d`)).status, 404, code);
+  assert.equal((await legacyAdmin.get("/api/analytics/CLOUDLY?period=30d")).status, 404);
+
+  // Two brands in their own organization: items, revenue and refunds are
+  // split by brand.
+  const duoOwner = await signup("owner@duo.test");
+  ok(await duoOwner.post("/api/organizations").send({ name: "Duo Goods", businessModel: "digital", brandName: "Duo" }), 201);
+  ok(await duoOwner.post("/api/org/brands").send({ name: "Nova" }), 201);
+  const shade = ok(await duoOwner.post("/api/org/catalog").send({ brandCode: "DUO", name: "Shade guide", productType: "DIGITAL", price: 3000 }), 201);
+  const bulb = ok(await duoOwner.post("/api/org/catalog").send({ brandCode: "NOVA", name: "Bulb guide", productType: "DIGITAL", price: 1000 }), 201);
+  const shared = ok(
+    await duoOwner.post("/api/orders").send({
+      customer: { name: "Two Brands", phoneA: "0550000009" },
+      items: [
+        { business: "DUO", catalogItemId: shade._id, quantity: 1 },
+        { business: "NOVA", catalogItemId: bulb._id, quantity: 1 },
+      ],
+      payment: { method: "ONLINE", amountPaidOnline: 4000 },
+    }),
+    201,
+  );
+  assert.deepEqual(shared.brandCodes, ["DUO", "NOVA"]);
+  ok(await duoOwner.post(`/api/orders/${shared._id}/refund`).send({ revision: shared.revision, amount: 1000, allocation: "WHOLE" }));
+  const [duoAll, duo, nova] = await Promise.all(
+    ["ALL", "DUO", "NOVA"].map(async (scope) => ok(await duoOwner.get(`/api/analytics/${scope}?period=30d`)).metrics),
+  );
+  for (const metrics of [duoAll, duo, nova]) assert.equal(metrics.totalOrders, 1);
+  assert.equal(duo.totalUnitsOrdered, 1);
+  assert.equal(nova.totalUnitsOrdered, 1);
+  assert.equal(duoAll.totalUnitsOrdered, 2);
+  assert.equal(duoAll.totalRefunded, 1000);
+  assert.equal(duo.totalRefunded, 750);
+  assert.equal(nova.totalRefunded, 250);
+  assert.equal(nova.refundCount, 1);
+  // The other organization's new brand is unknown to the shop.
+  assert.equal((await shopOwner.get("/api/analytics/NOVA?period=30d")).status, 404);
+  // Legacy business scopes keep answering in the legacy workspace.
+  ok(await legacyAdmin.get("/api/analytics/LOGIX?period=30d"));
+  ok(await legacyAdmin.get("/api/analytics/TAMQO?period=30d"));
+});
+
 test("modules are enforced on the backend and respect plan entitlements and pending work", async () => {
   ok(await shopOwner.get("/api/auto-orders"));
   const off = ok(await shopOwner.put("/api/org/modules").send({ modules: ["delivery", "marketing"] }));

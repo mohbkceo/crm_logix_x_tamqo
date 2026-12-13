@@ -10,13 +10,16 @@ import {
 } from "react-router-dom";
 import { P, can, hasBusinessAccess } from "../../access";
 import { isLegacyWorkspace, organizationBrands } from "../providers/OrganizationContext";
-import { PageHeader } from "../../components";
+import { Empty, PageHeader } from "../../components";
+import { Lock } from "lucide-react";
 import {
   allPages,
   analyticsRead,
   mayOpen,
   orderRead,
+  settingsPages,
 } from "../navigation/sections";
+import { SettingsHome } from "../layouts/SettingsLayout";
 
 const screen = (load, name) =>
   lazy(() => load().then((module) => ({ default: module[name] })));
@@ -81,12 +84,18 @@ const Security = screen(settings, "Security");
 
 function Unavailable() {
   return (
-    <div className="panel modal-body">
-      <h1>Access has not been assigned</h1>
-      <p>Check your selected business and assigned permissions.</p>
-      <Link className="text-link" to="/workspace">
-        Back to overview
-      </Link>
+    <div className="panel">
+      <Empty
+        heading="h1"
+        icon={Lock}
+        title="Access has not been assigned"
+        text="Check your selected business and assigned permissions, or ask an administrator for access."
+        action={
+          <Link className="button" to="/workspace">
+            Back to overview
+          </Link>
+        }
+      />
     </div>
   );
 }
@@ -409,21 +418,7 @@ export function WorkspaceRoutes({ user, business, compact, onDensityChange }) {
       <Route path="/logix/expenses" element={legacyExpenses("LOGIX")} />
       <Route
         path="/settings"
-        element={
-          <Legacy
-            to={
-              [
-                "/settings/general",
-                "/settings/integrations",
-                "/settings/workflows",
-                "/settings/data",
-                "/settings/security",
-                "/settings/health",
-              ].find((path) => mayOpen(user, allPages[path], business)) ||
-              "/settings/general"
-            }
-          />
-        }
+        element={<SettingsHome pages={settingsPages(user, business)} />}
       />
       <Route
         path="/settings/tracking"

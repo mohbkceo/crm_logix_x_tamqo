@@ -49,6 +49,11 @@ import {
   PeriodFilter,
   Modal,
   ShippingError,
+  ActionMenu,
+  ColumnPicker,
+  Skeleton,
+  useColumnPreferences,
+  useToast,
 } from "../components";
 import { P, Can, useUser, can, hasBusinessAccess } from "../access";
 import { MediaGallery } from "../MediaGallery";
@@ -89,6 +94,7 @@ export function Orders({ subscriptions = false, work = false }) {
     [batchBusy, setBatchBusy] = useState(false),
     [batchResult, setBatchResult] = useState(null);
   const confirmingBatch = useRef(false);
+  const navigate = useNavigate();
   const search = useDebounced(filters.search);
   const result = useApi("/orders?" + params({
     ...filters, search, context: business, work: work || "",
@@ -100,6 +106,13 @@ export function Orders({ subscriptions = false, work = false }) {
   const rows = result.data?.items || [];
   const eligible = canConfirm ? rows.filter((order) => order.status === "NEW") : [];
   const selection = eligible.filter((order) => selected.includes(order._id));
+  // Column visibility is remembered per user; the order and selection
+  // columns always stay visible.
+  const columnPrefs = useColumnPreferences(
+    `erp.orders.columns.${user._id}${subscriptions ? ".subscriptions" : ""}`,
+    [],
+    ["tracking", "source"],
+  );
   function selectOrder(id, checked) {
     setSelected((current) => checked ? [...new Set([...current, id])] : current.filter((entry) => entry !== id));
   }
@@ -128,6 +141,73 @@ export function Orders({ subscriptions = false, work = false }) {
       setBatchBusy(false);
     }
   }
+  // Any filter besides paging narrows the list.
+  const filtered = Object.entries(filters).some(
+    ([key, value]) => !["page", "subscription", "start", "end"].includes(key) && value !== "" && value != null,
+  ) || (subscriptions && filters.subscription !== "ALL");
+  const orderState = { returnTo: location.pathname + location.search, listFilters: filters, listContext: business };
+  const orderLink = (o) => `/commercial/orders/${o._id}${subscriptions ? "?tab=subscription" : ""}`;
+  const allColumns = [
+    ...(eligible.length ? [{
+      key: "selected",
+      label: <input type="checkbox" aria-label="Select visible orders awaiting confirmation"
+        checked={selection.length === eligible.length}
+        onChange={(event) => setSelected(event.target.checked ? eligible.map((order) => order._id) : [])} />,
+      render: (order) => order.status === "NEW" ? <input type="checkbox" aria-label={`Select ${order.orderNumber}`}
+        checked={selected.includes(order._id)} onChange={(event) => selectOrder(order._id, event.target.checked)} /> : null,
+    }] : []),
+    {
+      key: "orderNumber",
+      label: "Order",
+      render: (o) => (
+        <Link className="order-id" to={orderLink(o)} state={orderState}>
+          {o.orderNumber}
+        </Link>
+      ),
+    },
+    { key: "createdAt", label: "Date", render: (o) => <span className="nowrap">{date(o.createdAt)}</span> },
+    {
+      key: "customer",
+      label: "Customer",
+      render: (o) => (
+        <div className="cell-stack">
+          <b>{o.customer.name}</b>
+          <span>{o.customer.phoneA}</span>
+        </div>
+      ),
+    },
+    ...(business === "ALL" && !subscriptions ? [{ key: "businessType", label: "Business", render: (o) => <Badge tone="neutral">{o.businessType}</Badge> }] : []),
+    { key: "status", label: "Status", render: (o) => <Badge>{o.status}</Badge> },
+    { key: "payment", label: "Payment", render: (o) => <Badge tone="neutral">{o.payment.method}</Badge> },
+    {
+      key: "delivery",
+      label: "Delivery",
+      render: (o) => (
+        <div className="cell-stack">
+          <span style={{ color: "var(--p-text)" }}>{o.delivery?.type ? human(o.delivery.type) : "No shipping"}</span>
+          {o.location?.wilayaName && <span>{o.location.wilayaName}</span>}
+        </div>
+      ),
+    },
+    {
+      key: "items",
+      label: "Products / plans",
+      render: (o) => (
+        <div className="cell-stack">
+          {o.items.filter((item) => !subscriptions || item.business === "TAMQO").map((i, n) => (
+            <span key={n}>
+              {i.quantity} × {i.name}
+            </span>
+          ))}
+        </div>
+      ),
+    },
+    ...(subscriptions ? [{ key: "activation", label: "Activation", render: (o) => o.tamqoActivatedAt ? date(o.tamqoActivatedAt) : "No activation recorded" }] : []),
+    { key: "totalOrderValue", label: "Total", align: "end", render: (o) => <b className="nowrap">{money(o.totalOrderValue)}</b> },
+    { key: "source", label: "Source", render: (o) => o.source.name },
+    { key: "placedBy", label: "Placed By", render: (o) => o.createdBy?.name || "Legacy / Unknown" },
+    { key: "tracking", label: "Tracking", render: (o) => o.shipment?.tracking || "—" },
+  ];
   return (
     <>
       {!work && <PageHeader title={subscriptions ? "Subscriptions" : "Orders"}
@@ -139,17 +219,17 @@ export function Orders({ subscriptions = false, work = false }) {
           </Link>
         </Can>
       </PageHeader>}
-      {!work && <div className="tabs erp-tabs" role="group" aria-label={subscriptions ? "Activation status" : "Order views"}>
-        {(subscriptions ? subscriptionViews : listViews).map(([key, label]) => {
-          const active = subscriptions ? filters.subscription === key : (filters.view || filters.status) === key;
-          return <button key={key} className={active ? "active" : ""} aria-pressed={active} onClick={() => {
-            if (subscriptions) return change("subscription", key);
-            const view = ["ACTIVE", "COMPLETED"].includes(key);
-            setFilters((current) => ({ ...current, view: view ? key : "", status: view ? "" : key, page: 1 }));
-          }}>{label}</button>;
-        })}
-      </div>}
       <div className="panel">
+        {!work && <div className="tabs erp-tabs index-tabs" role="group" aria-label={subscriptions ? "Activation status" : "Order views"}>
+          {(subscriptions ? subscriptionViews : listViews).map(([key, label]) => {
+            const active = subscriptions ? filters.subscription === key : (filters.view || filters.status) === key;
+            return <button key={key} type="button" className={active ? "active" : ""} aria-pressed={active} onClick={() => {
+              if (subscriptions) return change("subscription", key);
+              const view = ["ACTIVE", "COMPLETED"].includes(key);
+              setFilters((current) => ({ ...current, view: view ? key : "", status: view ? "" : key, page: 1 }));
+            }}>{label}</button>;
+          })}
+        </div>}
         <div className="list-toolbar">
           <div className="search-input">
             <Search size={17} />
@@ -195,14 +275,16 @@ export function Orders({ subscriptions = false, work = false }) {
               </option>
             ))}
           </select>
-          <button onClick={() => setAdvanced(!advanced)}>
+          <button type="button" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
             <SlidersHorizontal size={15} />
             More filters
           </button>
+          <ColumnPicker columns={allColumns} hidden={columnPrefs.hidden} onToggle={columnPrefs.toggle} locked={["selected", "orderNumber"]} />
         </div>
-        {selection.length > 0 && <div className="list-toolbar">
+        {selection.length > 0 && <div className="selection-bar">
           <span>{selection.length} selected</span>
-          <button disabled={result.loading || batchBusy} onClick={() => setConfirming(true)}>Confirm selected</button>
+          <button type="button" onClick={() => setSelected([])}>Clear selection</button>
+          <button type="button" className="primary" disabled={result.loading || batchBusy} onClick={() => setConfirming(true)}>Confirm selected</button>
         </div>}
         {batchResult && <div className="modal-body">
           {batchResult.confirmed > 0 && <p className="success" role="status">{batchResult.confirmed} confirmed.</p>}
@@ -328,114 +410,25 @@ export function Orders({ subscriptions = false, work = false }) {
           </div>
         )}
         <ErrorBox error={result.error} />
-        {result.loading ? (
-          <Loading />
+        {result.loading && !result.data ? (
+          <Skeleton lines={6} title={false} />
         ) : (
           result.data && (
-            <>
+            <div className={result.loading ? "is-refreshing" : undefined} aria-busy={result.loading}>
               <DataTable
                 rows={rows}
-                columns={[
-                  ...(eligible.length ? [{
-                    key: "selected",
-                    label: <input type="checkbox" aria-label="Select visible orders awaiting confirmation"
-                      checked={selection.length === eligible.length}
-                      onChange={(event) => setSelected(event.target.checked ? eligible.map((order) => order._id) : [])} />,
-                    render: (order) => order.status === "NEW" ? <input type="checkbox" aria-label={`Select ${order.orderNumber}`}
-                      checked={selected.includes(order._id)} onChange={(event) => selectOrder(order._id, event.target.checked)} /> : "—",
-                  }] : []),
-                  {
-                    key: "orderNumber",
-                    label: "Order",
-                    render: (o) => (
-                      <Link className="order-id" to={`/commercial/orders/${o._id}${subscriptions ? "?tab=subscription" : ""}`} state={{ returnTo: location.pathname + location.search, listFilters: filters, listContext: business }}>
-                        {o.orderNumber}
-                      </Link>
-                    ),
-                  },
-                  {
-                    key: "customer",
-                    label: "Customer",
-                    render: (o) => (
-                      <div className="cell-stack">
-                        <b>{o.customer.name}</b>
-                        <span>{o.customer.phoneA}</span>
-                      </div>
-                    ),
-                  },
-                  {
-                    key: "businessType",
-                    label: "Business",
-                    render: (o) => <Badge>{o.businessType}</Badge>,
-                  },
-                  {
-                    key: "items",
-                    label: "Products / plans",
-                    render: (o) => (
-                      <div className="cell-stack">
-                        {o.items.filter((item) => !subscriptions || item.business === "TAMQO").map((i, n) => (
-                          <span key={n}>
-                            {i.quantity} × {i.name}
-                          </span>
-                        ))}
-                      </div>
-                    ),
-                  },
-                  ...(subscriptions ? [{ key: "activation", label: "Activation", render: (o) => o.tamqoActivatedAt ? date(o.tamqoActivatedAt) : "No activation recorded" }] : []),
-                  {
-                    key: "totalOrderValue",
-                    label: "Total",
-                    render: (o) => (
-                      <b className="nowrap">{money(o.totalOrderValue)}</b>
-                    ),
-                  },
-                  {
-                    key: "source",
-                    label: "Source",
-                    render: (o) => o.source.name,
-                  },
-                  {
-                    key: "location",
-                    label: "Wilaya",
-                    render: (o) => o.location?.wilayaName || "No shipping",
-                  },
-                  {
-                    key: "payment",
-                    label: "Payment",
-                    render: (o) => <Badge>{o.payment.method}</Badge>,
-                  },
-                  {
-                    key: "placedBy",
-                    label: "Placed By",
-                    render: (o) => o.createdBy?.name || "Legacy / Unknown",
-                  },
-                  {
-                    key: "delivery",
-                    label: "Delivery",
-                    render: (o) => (o.delivery?.type ? human(o.delivery.type) : "—"),
-                  },
-                  {
-                    key: "status",
-                    label: "Status",
-                    render: (o) => <Badge>{o.status}</Badge>,
-                  },
-                  {
-                    key: "tracking",
-                    label: "Tracking",
-                    render: (o) => o.shipment?.tracking || "—",
-                  },
-                  {
-                    key: "createdAt",
-                    label: "Created",
-                    render: (o) => date(o.createdAt),
-                  },
-                ]}
+                label="Orders"
+                empty={filtered ? "No orders match these filters." : "No orders yet."}
+                emptyText={filtered ? "Try changing the filters or search term." : "Orders you create or receive will appear here."}
+                onRowClick={(o) => navigate(orderLink(o), { state: orderState })}
+                rowClassName={(o) => (selected.includes(o._id) ? "selected" : "")}
+                columns={allColumns.filter((column) => !columnPrefs.hidden.includes(column.key))}
               />
               <Pagination
                 {...result.data}
                 onChange={(page) => setFilters({ ...filters, page })}
               />
-            </>
+            </div>
           )
         )}
       </div>
@@ -470,12 +463,12 @@ export function OrderDetails() {
   const { id } = useParams(),
     navigate = useNavigate(),
     order = useApi("/orders/" + id),
+    toast = useToast(),
     [timelinePage, setTimelinePage] = useState(1),
     timeline = useApi(search.get("tab") === "activity" ? `/orders/${id}/timeline?page=${timelinePage}` : null),
     [error, setError] = useState(""),
     [errorInfo, setErrorInfo] = useState(null),
     [busy, setBusy] = useState(false),
-    [message, setMessage] = useState(""),
     [dialog, setDialog] = useState(""),
     [tracking, setTracking] = useState(""),
     [collected, setCollected] = useState(0),
@@ -494,10 +487,9 @@ export function OrderDetails() {
     setBusy(true);
     setError("");
     setErrorInfo(null);
-    setMessage("");
     try {
       await api(`/orders/${id}/${path}`, { method: "POST", body });
-      setMessage("Order updated.");
+      toast("Order updated.");
       setDialog("");
     } catch (e) {
       setError(e.message);
@@ -585,21 +577,121 @@ export function OrderDetails() {
   const tab = tabs.some(([key]) => key === search.get("tab")) ? search.get("tab") : "overview";
   const returnTo = location.state?.returnTo || "/commercial/orders";
   const backLabel = returnTo.startsWith("/commercial/subscriptions") ? "Subscriptions" : returnTo.startsWith("/commercial/customers") ? "Customer profile" : returnTo.startsWith("/operations") || returnTo.startsWith("/tracking") ? "Operations queue" : returnTo.startsWith("/workspace") ? "My Work" : "All orders";
+  // Header actions. One primary action: the next step of the order's
+  // lifecycle the member may take. Destructive actions sit in More actions.
+  const live = !o.deletedAt;
+  const forward = live
+    ? (o.workflow ? [] : o.allowedStatuses).filter(
+        (status) =>
+          !["CANCELLED", "READY_TO_SHIP"].includes(status) &&
+          can(user, status === "CONFIRMED" ? P.orders.confirm : P.orders.prepare),
+      )
+    : [];
+  const canMarkReady = live && can(user, P.orders.markReady) && !o.workflow && o.allowedStatuses.includes("READY_TO_SHIP");
+  const canShip =
+    live &&
+    (o.status === "NEW"
+      ? agency?.integrationType === "API"
+      : ["CONFIRMED", "PREPARING", "READY_TO_SHIP"].includes(o.status)) &&
+    agency?.capabilities?.createShipment &&
+    s?.provider !== "MANUAL" &&
+    !s?.uncertain &&
+    !s?.tracking &&
+    !s?.creationAttemptedAt &&
+    can(user, P.orders.createShipment);
+  const canRefresh = live && (s?.tracking || s?.uncertain) && can(user, P.orders.refreshTracking);
+  const canActivate =
+    live &&
+    o.items.some((i) => i.business === "TAMQO") &&
+    !o.tamqoActivatedAt &&
+    (can(user, P.orders.updateAll) || (can(user, P.orders.updateOwn) && o.createdBy?.userId === user._id)) &&
+    !["NEW", "CANCELLED", "RETURNED", "RETURNING"].includes(o.status);
+  const canCancel = live && can(user, P.orders.cancel) && o.allowedStatuses.includes("CANCELLED");
+  const primaryStep = forward.length ? `status:${forward[0]}` : canMarkReady ? "ready" : canShip ? "ship" : null;
+  const orderActions = (
+    <>
+      <ActionMenu
+        items={[
+          mayReport && { label: "Report an issue", icon: AlertCircle, to: `/operations/order/${id}?panel=report` },
+          canRefund && {
+            label: "Refund",
+            icon: CreditCard,
+            disabled: busy || refundable <= 0,
+            onClick: () => {
+              setRefundAmount("");
+              setRefundNote("");
+              setRefundAllocation("WHOLE");
+              setDialog("refund");
+            },
+          },
+          canCancel && { label: "Cancel order", destructive: true, disabled: busy, onClick: () => setDialog("cancel") },
+          canDelete && {
+            label: "Delete order",
+            icon: Trash2,
+            destructive: true,
+            disabled: busy,
+            onClick: () => {
+              setProviderDeleted(false);
+              setDialog("delete");
+            },
+          },
+        ]}
+      />
+      {canEdit && !o.workflow && (
+        <Link className="button" to={`/commercial/orders/${id}/edit`} state={{ ...location.state, detailTab: tab }}>
+          Edit order
+        </Link>
+      )}
+      {canRefresh && (
+        <button type="button" disabled={busy} onClick={() => action("shipment/refresh")}>
+          <RefreshCw size={15} />
+          Refresh tracking
+        </button>
+      )}
+      {canActivate && (
+        <button type="button" disabled={busy} onClick={() => action("activate")}>
+          Activate Tamqo
+        </button>
+      )}
+      {canShip && (
+        <button type="button" className={primaryStep === "ship" ? "primary" : ""} disabled={busy} onClick={() => action("shipment")}>
+          <Truck size={15} />
+          {s ? "Retry shipment" : "Create shipment"}
+        </button>
+      )}
+      {canMarkReady && (
+        <button type="button" className={primaryStep === "ready" ? "primary" : ""} disabled={busy} onClick={() => action("shipment/ready")}>
+          Mark ready to ship
+        </button>
+      )}
+      {forward.map((status) => (
+        <button
+          key={status}
+          type="button"
+          className={primaryStep === `status:${status}` ? "primary" : ""}
+          disabled={busy}
+          onClick={() => action(status === "CONFIRMED" ? "confirm" : "status", { status })}
+        >
+          {status === "CONFIRMED" ? "Confirm" : status === "PREPARING" ? "Prepare" : `Mark ${human(status)}`}
+        </button>
+      ))}
+    </>
+  );
   return (
     <>
-      <Link className="back-link" to={returnTo} state={location.state}>
-        <ArrowLeft size={15} />
-        {backLabel}
-      </Link>
       <PageHeader
-        eyebrow={`CREATED ${date(o.createdAt).toUpperCase()}`}
+        back={{ to: returnTo, state: location.state, label: backLabel }}
         title={o.orderNumber}
-        description={`${o.customer.name} · ${human(o.businessType)}`}
+        badges={
+          <>
+            <Badge>{o.deletedAt ? "Deleted" : o.status}</Badge>
+            {o.trackingAvailable && !o.tracking?.courierOwned && o.tracking?.stage && <Badge tone="info">{o.tracking.stage}</Badge>}
+            {o.trackingAvailable && o.tracking?.important && <Badge tone="attention">Important</Badge>}
+          </>
+        }
+        description={`${date(o.createdAt, true)} · ${o.customer.name} · ${human(o.businessType)} · ${money(o.totalOrderValue)}`}
       >
-        <Badge>{o.deletedAt ? "Deleted" : o.status}</Badge>
-        {o.trackingAvailable && !o.tracking?.courierOwned && o.tracking?.stage && <Badge>{o.tracking.stage}</Badge>}
-        {o.trackingAvailable && o.tracking?.important && <Badge>Important</Badge>}
-        {canEdit && !o.workflow && <Link to={`/commercial/orders/${id}/edit`} state={{ ...location.state, detailTab: tab }}>Edit order</Link>}
+        {orderActions}
       </PageHeader>
       <div className="tabs erp-tabs" role="group" aria-label="Order workspace">
         {tabs.map(([key, label]) => <button key={key} aria-pressed={tab === key} className={tab === key ? "active" : ""} onClick={() => {
@@ -622,7 +714,7 @@ export function OrderDetails() {
         />
       )}
       <ErrorBox error={location.state?.imageWarning} />
-      {["overview", "design", "production"].includes(tab) && (o.images?.length > 0 || canEdit) && (
+      {["design", "production"].includes(tab) && (o.images?.length > 0 || canEdit) && (
         <Panel title="Order images">
           <div className="detail-body">
             <MediaGallery
@@ -637,131 +729,6 @@ export function OrderDetails() {
           </div>
         </Panel>
       )}
-      {message && (
-        <div className="success" role="status">
-          <Check size={16} />
-          {message}
-        </div>
-      )}
-      <div className="order-actions">
-        {mayReport && <Link to={`/operations/order/${id}?panel=report`}>Report an issue</Link>}
-        {canRefund && (
-          <button
-            disabled={busy || refundable <= 0}
-            onClick={() => {
-              setRefundAmount("");
-              setRefundNote("");
-              setRefundAllocation("WHOLE");
-              setDialog("refund");
-            }}
-          >
-            Refund
-          </button>
-        )}
-        {canDelete && (
-          <button
-            className="danger-text"
-            disabled={busy}
-            onClick={() => {
-              setProviderDeleted(false);
-              setDialog("delete");
-            }}
-          >
-            <Trash2 size={15} /> Delete order
-          </button>
-        )}
-        {!o.deletedAt && (
-          <>
-            {/* Orders on a configurable workflow move through the Workflow panel. */}
-            {(o.workflow ? [] : o.allowedStatuses)
-              .filter(
-                (status) =>
-                  !["CANCELLED", "READY_TO_SHIP"].includes(status) &&
-                  can(
-                    user,
-                    status === "CONFIRMED"
-                      ? P.orders.confirm
-                      : P.orders.prepare,
-                  ),
-              )
-              .map((status) => (
-                <button
-                  key={status}
-                  className={status === "CONFIRMED" ? "primary" : ""}
-                  disabled={busy}
-                  onClick={() =>
-                    action(status === "CONFIRMED" ? "confirm" : "status", {
-                      status,
-                    })
-                  }
-                >
-                  {status === "CONFIRMED"
-                    ? "Confirm"
-                    : status === "PREPARING"
-                      ? "Prepare"
-                      : `Mark ${human(status)}`}
-                </button>
-              ))}
-            {can(user, P.orders.markReady) && !o.workflow &&
-              o.allowedStatuses.includes("READY_TO_SHIP") && (
-                <button
-                  disabled={busy}
-                  onClick={() => action("shipment/ready")}
-                >
-                  Mark ready to ship
-                </button>
-              )}
-            {(o.status === "NEW"
-              ? agency?.integrationType === "API"
-              : ["CONFIRMED", "PREPARING", "READY_TO_SHIP"].includes(
-                  o.status,
-                )) &&
-              agency?.capabilities?.createShipment &&
-              s?.provider !== "MANUAL" &&
-              !s?.uncertain &&
-              !s?.tracking &&
-              !s?.creationAttemptedAt &&
-              can(user, P.orders.createShipment) && (
-                <button disabled={busy} onClick={() => action("shipment")}>
-                  <Truck size={15} />
-                  {s ? "Retry shipment" : "Create shipment"}
-                </button>
-              )}
-            {(s?.tracking || s?.uncertain) &&
-              can(user, P.orders.refreshTracking) && (
-                <button
-                  disabled={busy}
-                  onClick={() => action("shipment/refresh")}
-                >
-                  <RefreshCw size={15} />
-                  Refresh tracking
-                </button>
-              )}
-            {o.items.some((i) => i.business === "TAMQO") &&
-              !o.tamqoActivatedAt &&
-              (can(user, P.orders.updateAll) ||
-                (can(user, P.orders.updateOwn) &&
-                  o.createdBy?.userId === user._id)) &&
-              !["NEW", "CANCELLED", "RETURNED", "RETURNING"].includes(
-                o.status,
-              ) && (
-                <button disabled={busy} onClick={() => action("activate")}>
-                  Activate Tamqo
-                </button>
-              )}
-            {can(user, P.orders.cancel) &&
-              o.allowedStatuses.includes("CANCELLED") && (
-                <button
-                  className="danger-text"
-                  disabled={busy}
-                  onClick={() => setDialog("cancel")}
-                >
-                  Cancel order
-                </button>
-              )}
-          </>
-        )}
-      </div>
       {["design", "production"].includes(tab) && <Panel title={tab === "design" ? "Design requirements" : "Production responsibilities"}>
         <div className="detail-body">
           {o.note && <p>{o.note}</p>}
@@ -842,49 +809,24 @@ export function OrderDetails() {
               </div>
             )}
           </Panel>
-          <div className="two-columns">
-            <Panel title="Customer" action={<User size={17} />}>
+          {["overview"].includes(tab) && (o.images?.length > 0 || canEdit) && (
+            <Panel title="Order images" subtitle="References for design and production.">
               <div className="detail-body">
-                <h3>{o.customer.name}</h3>
-                <a href={`tel:${o.customer.normalizedPhone}`}>
-                  {o.customer.phoneA}
-                </a>
-                {o.customer.phoneB && <p>{o.customer.phoneB}</p>}
-                <small>{o.customer.normalizedPhone}</small>
-                <hr />
-                <span className="muted">Order source</span>
-                <p>{o.source.name}</p>
+                <MediaGallery
+                  key={o._id}
+                  endpoint={`/order-media/${o._id}`}
+                  images={o.images}
+                  revision={o.revision}
+                  editable={canEdit}
+                  disabled={busy}
+                  onChange={order.reload}
+                />
               </div>
             </Panel>
-            <p>
-              Placed By: {o.createdBy?.name || "Legacy / Unknown"}
-              {o.location && <> · Agency: {o.delivery?.agencyName || "Legacy / Unknown"}</>}
-            </p>
-            {o.workflow && <OrderWorkflowPanel orderId={id} onChanged={order.reload} />}
-            {!o.location && o.note && <p className="note">{o.note}</p>}
-            {o.location && <Panel title="Delivery address" action={<MapPin size={17} />}>
-              <div className="detail-body">
-                <h3>{o.location.wilayaName}</h3>
-                <p>{o.location.commune}</p>
-                <p>{o.location.address}</p>
-                <hr />
-                <p>
-                  {o.delivery.type === "HOME"
-                    ? "Home delivery"
-                    : "Stop desk (pickup office)"}{" "}
-                  · {o.delivery.exchange ? "Exchange" : "Normal parcel"}
-                </p>
-                {o.delivery.type === "STOP_DESK" &&
-                  (o.delivery.pickupHubName || s?.pickupHubName) && (
-                    <p>
-                      Pickup office:{" "}
-                      <b>{o.delivery.pickupHubName || s.pickupHubName}</b>
-                    </p>
-                  )}
-                {o.note && <p className="note">{o.note}</p>}
-              </div>
-            </Panel>}
-          </div></>}
+          )}
+          {o.workflow && <OrderWorkflowPanel orderId={id} onChanged={order.reload} />}
+          {!o.location && o.note && <Panel title="Notes"><div className="detail-body"><p>{o.note}</p></div></Panel>}
+          </>}
           {tab === "delivery" && <Panel
             title="Courier tracking"
             subtitle={`${o.delivery?.agencyName || "Legacy / Unknown"}${s?.provider ? ` / ${s.provider}` : ""}`}
@@ -1086,6 +1028,48 @@ export function OrderDetails() {
                 </div>
               )}
           </Panel>
+          {tab === "overview" && (
+            <>
+            <Panel title="Customer" action={<User size={17} />}>
+              <div className="detail-body">
+                <h3>{o.customer.name}</h3>
+                <dl className="definition-list">
+                  <div><dt>Phone</dt><dd><a className="text-link" href={`tel:${o.customer.normalizedPhone}`}>{o.customer.phoneA}</a></dd></div>
+                  {o.customer.phoneB && <div><dt>Second phone</dt><dd>{o.customer.phoneB}</dd></div>}
+                  <div><dt>International</dt><dd>{o.customer.normalizedPhone}</dd></div>
+                  <div><dt>Order source</dt><dd>{o.source.name}</dd></div>
+                  <div><dt>Placed by</dt><dd>{o.createdBy?.name || "Legacy / Unknown"}</dd></div>
+                  {o.location && <div><dt>Agency</dt><dd>{o.delivery?.agencyName || "Legacy / Unknown"}</dd></div>}
+                </dl>
+                {o.customerId && can(user, P.customers.view) && (
+                  <Link className="text-link" to={`/commercial/customers?id=${o.customerId?._id || o.customerId}`}>View customer profile</Link>
+                )}
+              </div>
+            </Panel>
+            {o.location && <Panel title="Delivery address" action={<MapPin size={17} />}>
+              <div className="detail-body">
+                <h3>{o.location.wilayaName}</h3>
+                <p>{o.location.commune}</p>
+                <p>{o.location.address}</p>
+                <hr />
+                <p>
+                  {o.delivery.type === "HOME"
+                    ? "Home delivery"
+                    : "Stop desk (pickup office)"}{" "}
+                  · {o.delivery.exchange ? "Exchange" : "Normal parcel"}
+                </p>
+                {o.delivery.type === "STOP_DESK" &&
+                  (o.delivery.pickupHubName || s?.pickupHubName) && (
+                    <p>
+                      Pickup office:{" "}
+                      <b>{o.delivery.pickupHubName || s.pickupHubName}</b>
+                    </p>
+                  )}
+                {o.note && <p className="note">{o.note}</p>}
+              </div>
+            </Panel>}
+            </>
+          )}
         </aside>}
       </div>
       {dialog === "refund" && (

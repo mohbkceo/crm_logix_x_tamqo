@@ -331,7 +331,7 @@ try {
   await page.getByText(order.orderNumber, { exact: true }).waitFor();
   await page.getByRole("button", { name: "More filters", exact: true }).click();
   await page.getByLabel("Commune", { exact: true }).fill("unmatched");
-  await page.getByText("No records match this view.").first().waitFor();
+  await page.getByText("No orders match these filters.").first().waitFor();
   await goto("/partnership");
   await page.screenshot({
     path: path.join(output, "partnership-analytics.png"),
@@ -339,6 +339,9 @@ try {
   });
   await goto("/workspace");
   await page.getByLabel("Business context").selectOption("TAMQO");
+  // Sub-pages are listed under their section while it is open.
+  await expect(page.getByRole("link", { name: "Operations", exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: "Orders", exact: true }).click();
   await expect(page.getByRole("link", { name: "Subscriptions", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Production", exact: true })).toHaveCount(0);
   await page.reload();
@@ -352,6 +355,7 @@ try {
   await expect(command).toBeHidden();
   await page.getByLabel("Business context").selectOption("LOGIX");
   await expect(page.getByRole("link", { name: "Subscriptions", exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: "Operations", exact: true }).click();
   await expect(page.getByRole("link", { name: "Production", exact: true })).toBeVisible();
   await page.getByLabel("Business context").selectOption("ALL");
   const { createOrder } = await import("../server/src/services/orderService.js");
@@ -399,7 +403,7 @@ try {
     document: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
     main: document.querySelector(".main-shell").getBoundingClientRect().width,
-    queue: document.querySelector(".erp-queue-list a").getBoundingClientRect().width,
+    queue: document.querySelector(".queue-list a").getBoundingClientRect().width,
   }));
   assert.ok(width.document <= width.viewport + 1, JSON.stringify(width));
   assert.ok(width.main >= 380 && width.queue >= 160, JSON.stringify(width));

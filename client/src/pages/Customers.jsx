@@ -179,6 +179,7 @@ export function Customers() {
           result.data && (
             <>
               <DataTable
+                onRowClick={(c) => setSelected(c)}
                 rows={result.data.items}
                 columns={[
                   {

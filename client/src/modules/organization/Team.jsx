@@ -22,7 +22,7 @@ export function Members() {
   const roleOptions = (roles.data || []).map((r) => ({ value: r._id, label: r.name }));
   return (
     <>
-      <PageHeader eyebrow="Team" title="Members" description={organization.legacy ? "Members of this workspace. Legacy members keep the permissions managed in Employees until you assign them a role." : "People with access to this organization."} />
+      <PageHeader title="Members" description={organization.legacy ? "Members of this workspace. Legacy members keep the permissions managed in Employees until you assign them a role." : "People with access to this organization."} />
       <ErrorBox error={error || members.error} />
       <Panel title="Members">
         <DataTable
@@ -148,7 +148,7 @@ export function Roles() {
   const groups = groupPermissions(catalog.data?.permissions || []);
   return (
     <>
-      <PageHeader eyebrow="Team" title="Roles & permissions" description="Roles are specific to this organization. Start from a template or build your own.">
+      <PageHeader title="Roles & permissions" description="Roles are specific to this organization. Start from a template or build your own.">
         <button className="primary" onClick={() => setEditing({ name: "", description: "", permissions: [], operationalRoles: [] })}><Plus size={15} /> New role</button>
       </PageHeader>
       <ErrorBox error={error || roles.error} />
@@ -235,7 +235,7 @@ export function Departments() {
   const manage = can(user, P.members.manage);
   return (
     <>
-      <PageHeader eyebrow="Team" title="Departments" description="Group members into teams. Workflow stages can be assigned to a team." />
+      <PageHeader title="Departments" description="Group members into teams. Workflow stages can be assigned to a team." />
       <ErrorBox error={error || teams.error} />
       <Panel title="Departments">
         <DataTable

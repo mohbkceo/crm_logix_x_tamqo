@@ -18,16 +18,26 @@ export const growth = (current, previous) =>
     : current
       ? null
       : 0;
+// A brand scope is one brand of the organization: LOGIX or TAMQO in the
+// legacy workspace, the organization's own brand codes elsewhere. ALL and
+// PARTNERSHIP are not brand scopes.
+export const isBrandScope = (scope) =>
+  Boolean(scope) && !["ALL", "PARTNERSHIP"].includes(scope);
+const legacyTypes = ["LOGIX_ONLY", "TAMQO_ONLY", "PARTNERSHIP"];
+// The part of a refund attributed to a brand. Legacy orders keep their
+// LOGIX/TAMQO allocation record; other orders use their brand allocations.
+export const refundShare = (o, refund, scope) =>
+  legacyTypes.includes(o.businessType)
+    ? refund.allocations?.[scope] || 0
+    : (refund.brandAllocations || [])
+        .filter((a) => a.brandCode === scope)
+        .reduce((s, a) => s + (a.amount || 0), 0);
 export const scopedItems = (o, scope) =>
-  o.items.filter(
-    (i) => !["TAMQO", "LOGIX"].includes(scope) || i.business === scope,
-  );
+  o.items.filter((i) => !isBrandScope(scope) || i.business === scope);
 export const scopedRevenue = (o, scope) =>
   round(scopedItems(o, scope).reduce((s, i) => s + i.subtotal, 0));
 export const scopedRefund = (o, scope) => round((o.refunds || []).reduce((s, refund) =>
-  s + (["LOGIX", "TAMQO"].includes(scope)
-    ? (refund.allocations?.[scope] || 0)
-    : refund.amount), 0));
+  s + (isBrandScope(scope) ? refundShare(o, refund, scope) : refund.amount), 0));
 export const isConfirmed = (o) =>
   o.statusHistory.some((h) => h.status === "CONFIRMED");
 export const isRealized = (o) =>
@@ -111,9 +121,9 @@ export function summarize(orders, scope) {
     grossSales,
     totalRefunded,
     refundCount: orders.reduce((s, o) => s + (o.refunds || []).filter((refund) =>
-      !["LOGIX", "TAMQO"].includes(scope) || (refund.allocations?.[scope] || 0) > 0).length, 0),
+      !isBrandScope(scope) || refundShare(o, refund, scope) > 0).length, 0),
     refundedOrders: orders.filter((o) => (o.refunds || []).some((refund) =>
-      !["LOGIX", "TAMQO"].includes(scope) || (refund.allocations?.[scope] || 0) > 0)).length,
+      !isBrandScope(scope) || refundShare(o, refund, scope) > 0)).length,
     netAfterRefund: netSales,
     realizedOrderRevenue: netSales,
     netSales,
@@ -251,7 +261,7 @@ const scopedSales = (sales, scope) =>
     ? []
     : sales.filter(
         (sale) =>
-          !["TAMQO", "LOGIX"].includes(scope) || sale.business === scope,
+          !isBrandScope(scope) || sale.business === scope,
       );
 export function balanceBreakdown(orders, sales, expenses, scope = "ALL") {
   const orderMetrics = summarize(orders, scope),
@@ -263,7 +273,7 @@ export function balanceBreakdown(orders, sales, expenses, scope = "ALL") {
       expenses.filter(
         (expense) =>
           !expense.sourceOrderDeletedAt &&
-          (!["TAMQO", "LOGIX"].includes(scope) || expense.business === scope),
+          (!isBrandScope(scope) || expense.business === scope),
       ),
       (expense) => expense.amount,
     );
@@ -566,7 +576,7 @@ export function directSaleFilter(query, scope, user) {
       !can(user, P.analytics.viewBusiness) &&
       !can(user, P.analytics.viewGlobal),
     filter = user ? saleScope(user, ownAnalytics) : {};
-  if (["TAMQO", "LOGIX"].includes(scope)) filter.business = scope;
+  if (isBrandScope(scope)) filter.business = scope;
   if (scope === "PARTNERSHIP") filter._id = { $exists: false };
   if (query.employee) {
     const employeeId = objectId(query.employee);
@@ -597,9 +607,9 @@ export function directSaleFilter(query, scope, user) {
   return filter;
 }
 export function canViewBalance(user, scope) {
-  if (!user) return ["ALL", "TAMQO", "LOGIX"].includes(scope);
+  if (!user) return scope !== "PARTNERSHIP";
   if (!can(user, P.finance.viewBalance)) return false;
-  if (["TAMQO", "LOGIX"].includes(scope))
+  if (isBrandScope(scope))
     return (
       (can(user, P.analytics.viewBusiness) ||
         can(user, P.analytics.viewGlobal)) &&
@@ -617,7 +627,7 @@ export async function analytics(query, scope = "ALL", user) {
   const range = reportingRange(query),
     filter = orderFilter({ ...query, period: undefined });
   if (scope === "PARTNERSHIP") filter.businessType = "PARTNERSHIP";
-  else if (["TAMQO", "LOGIX"].includes(scope)) filter["items.business"] = scope;
+  else if (isBrandScope(scope)) filter["items.business"] = scope;
   if (user) filter.$and = [...(filter.$and || []), analyticsScope(user, scope)];
   const projection = { originalData: 0, __v: 0, note: 0 },
     directFilter = directSaleFilter(query, scope, user);
@@ -651,7 +661,7 @@ export async function analytics(query, scope = "ALL", user) {
           createdAt: { $lt: range.end },
           ...(scope === "PARTNERSHIP"
             ? { businessType: "PARTNERSHIP" }
-            : ["TAMQO", "LOGIX"].includes(scope)
+            : isBrandScope(scope)
               ? { "items.business": scope }
               : {}),
         },
@@ -669,16 +679,14 @@ export async function analytics(query, scope = "ALL", user) {
   );
   if (canViewBalance(user, scope)) {
     const balanceOrderFilter = {
-        ...(["TAMQO", "LOGIX"].includes(scope)
-          ? { "items.business": scope }
-          : {}),
+        ...(isBrandScope(scope) ? { "items.business": scope } : {}),
       },
       balanceSaleFilter = {
         ...(user ? saleScope(user) : {}),
-        ...(["TAMQO", "LOGIX"].includes(scope) ? { business: scope } : {}),
+        ...(isBrandScope(scope) ? { business: scope } : {}),
       },
       balanceExpenseFilter = { sourceOrderDeletedAt: { $exists: false },
-        ...(["TAMQO", "LOGIX"].includes(scope) ? { business: scope } : {}) };
+        ...(isBrandScope(scope) ? { business: scope } : {}) };
     if (user) balanceOrderFilter.$and = [analyticsScope(user, scope)];
     balanceOrderFilter.deletedAt = { $exists: false };
     const [balanceOrders, balanceSales, balanceExpenses] = await Promise.all([
@@ -698,7 +706,7 @@ export async function analytics(query, scope = "ALL", user) {
     const exp = await Expense.aggregate([
       {
         $match: {
-          ...(["TAMQO", "LOGIX"].includes(scope) ? { business: scope } : {}),
+          ...(isBrandScope(scope) ? { business: scope } : {}),
           sourceOrderDeletedAt: { $exists: false },
           expenseDate: { $gte: range.start, $lt: range.end },
         },

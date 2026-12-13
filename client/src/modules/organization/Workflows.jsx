@@ -22,7 +22,7 @@ export function WorkflowDefinitions() {
   const available = (templates.data || []).filter((t) => !installed.has(t.key));
   return (
     <>
-      <PageHeader eyebrow="Settings" title="Workflows" description="The stages your orders go through. Each stage maps to a standard milestone so reports and integrations stay consistent.">
+      <PageHeader title="Workflows" description="The stages your orders go through. Each stage maps to a standard milestone so reports and integrations stay consistent.">
         {manage && <button className="primary" onClick={() => setEditing({ isNew: true, key: "", name: "", description: "", productTypes: [], stages: [{ key: "new", name: "New order", milestone: "NEW" }, { key: "done", name: "Completed", milestone: "COMPLETED" }] })}><Plus size={15} /> New workflow</button>}
       </PageHeader>
       <ErrorBox error={error || workflows.error} />
@@ -168,7 +168,7 @@ export function WorkflowBoard() {
   const rows = (orders.data?.items || []).filter((o) => o.workflow?.key === current?.key);
   return (
     <>
-      <PageHeader eyebrow="Operations" title="Workflows" description="Orders by stage. Open an order to move it forward.">
+      <PageHeader title="Workflows" description="Orders by stage. Open an order to move it forward.">
         {list.length > 1 && (
           <select aria-label="Workflow" value={current?.key} onChange={(e) => setSelected(e.target.value)}>
             {list.map((w) => <option key={w.key} value={w.key}>{w.name}</option>)}

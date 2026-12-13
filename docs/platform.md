@@ -229,9 +229,14 @@ excluded. Every restart (old code included) touches the ABEX agency's
 
 ## 9. Known limitations (not done in this change)
 
-- Historical analytics/report pages (`analyticsService`, Reports) remain
-  Logix/Tamqo-shaped; other organizations get totals there and per-brand
-  results in Finance → Profitability. Analytics scopes are not brand-generic.
+- Historical analytics/report pages (`analyticsService`, Reports) keep their
+  Logix/Tamqo-specific sections (Tamqo renewals, partnership split, product
+  rows by business). `/api/analytics/:scope` accepts `ALL`, `PARTNERSHIP` or
+  any active brand code of the current organization; a brand scope filters
+  items, direct sales and expenses by that brand and attributes refunds from
+  `brandAllocations` (legacy orders keep their LOGIX/TAMQO `allocations`, so
+  legacy results are unchanged). Refunds of non-legacy multi-brand orders can
+  only be allocated `WHOLE` through the API.
 - Order editing for workflow orders (non-legacy) is not available in the UI;
   they change through their workflow.
 - Meta settings, landing-page administration, Telegram destination filters,

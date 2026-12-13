@@ -1,0 +1,171 @@
+/*
+ * Design tokens. Every component style reads these variables; change a
+ * value here, not in a page stylesheet. The palette follows the Shopify
+ * Admin (Polaris) language: neutral canvas, white cards, near-black primary
+ * actions, blue focus and links, color reserved for status.
+ */
+:root {
+  /* Typography */
+  --p-font: "Inter", -apple-system, BlinkMacSystemFont, "San Francisco", "Segoe UI", Roboto,
+    "Helvetica Neue", "Noto Sans Arabic", Tahoma, sans-serif;
+  --p-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", monospace;
+  --p-text-xs: 11px;
+  --p-text-sm: 12px;
+  --p-text-md: 13px;
+  --p-text-lg: 14px;
+  --p-heading-sm: 14px;
+  --p-heading-md: 16px;
+  --p-heading-lg: 20px;
+  --p-heading-xl: 24px;
+  --p-weight-regular: 400;
+  --p-weight-medium: 500;
+  --p-weight-semibold: 600;
+  --p-weight-bold: 700;
+  --p-leading: 20px;
+
+  /* Neutral surfaces */
+  --p-bg: #f1f1f1;
+  --p-bg-nav: #ebebeb;
+  --p-bg-nav-hover: #f1f1f1;
+  --p-bg-nav-selected: #fafafa;
+  --p-surface: #ffffff;
+  --p-surface-secondary: #f7f7f7;
+  --p-surface-tertiary: #f3f3f3;
+  --p-surface-hover: #f7f7f7;
+  --p-surface-active: #f3f3f3;
+  --p-surface-selected: #f1f1f1;
+  --p-surface-inverse: #1a1a1a;
+  --p-surface-inverse-raised: #303030;
+  --p-surface-transparent-hover: rgb(0 0 0 / 5%);
+  --p-surface-transparent-active: rgb(0 0 0 / 8%);
+
+  /* Text */
+  --p-text: #303030;
+  --p-text-secondary: #616161;
+  --p-text-disabled: #b5b5b5;
+  --p-text-inverse: #e3e3e3;
+  --p-text-inverse-secondary: #b5b5b5;
+  --p-text-link: #005bd3;
+  --p-text-link-hover: #004299;
+
+  /* Borders */
+  --p-border: #e3e3e3;
+  --p-border-secondary: #ebebeb;
+  --p-border-strong: #8a8a8a;
+  --p-border-hover: #616161;
+  --p-focus: #005bd3;
+
+  /* Actions */
+  --p-primary: #303030;
+  --p-primary-hover: #1a1a1a;
+  --p-primary-text: #ffffff;
+  --p-critical: #c70a24;
+  --p-critical-hover: #a3081d;
+  --p-critical-text: #8e0b21;
+
+  /* Status tones: background / text */
+  --p-tone-neutral-bg: #e3e3e3;
+  --p-tone-neutral-text: #303030;
+  --p-tone-success-bg: #cdfee1;
+  --p-tone-success-text: #0c5132;
+  --p-tone-success-strong: #29845a;
+  --p-tone-critical-bg: #fedad9;
+  --p-tone-critical-text: #8e1f0b;
+  --p-tone-critical-strong: #e51c00;
+  --p-tone-warning-bg: #ffd6a4;
+  --p-tone-warning-text: #5e4200;
+  --p-tone-attention-bg: #fff1b8;
+  --p-tone-attention-text: #4f4700;
+  --p-tone-info-bg: #e0f0ff;
+  --p-tone-info-text: #00527c;
+  --p-tone-new-bg: #e3e3e3;
+  --p-tone-new-text: #303030;
+  --p-banner-critical-bg: #fee9e8;
+  --p-banner-critical-border: #fdb8b0;
+  --p-banner-warning-bg: #fff1e3;
+  --p-banner-warning-border: #ffd6a4;
+  --p-banner-success-bg: #e8fdf0;
+  --p-banner-success-border: #9ff2c3;
+  --p-banner-info-bg: #eaf4ff;
+  --p-banner-info-border: #a8d4ff;
+
+  /* Chart palette (neutral first, accents for series) */
+  --p-chart-1: #303030;
+  --p-chart-2: #8a8a8a;
+  --p-chart-3: #005bd3;
+  --p-chart-4: #29845a;
+
+  /* Radius */
+  --p-radius-xs: 4px;
+  --p-radius-sm: 6px;
+  --p-radius: 8px;
+  --p-radius-lg: 12px;
+  --p-radius-full: 9999px;
+
+  /* Spacing scale (4px grid) */
+  --p-space-1: 4px;
+  --p-space-2: 8px;
+  --p-space-3: 12px;
+  --p-space-4: 16px;
+  --p-space-5: 20px;
+  --p-space-6: 24px;
+  --p-space-8: 32px;
+
+  /* Component sizes */
+  --p-control-height: 32px;
+  --p-control-height-sm: 28px;
+  --p-control-height-lg: 36px;
+  --p-topbar-height: 56px;
+  --p-sidebar-width: 240px;
+  --p-page-max: 1400px;
+  --p-page-narrow: 1000px;
+
+  /* Elevation */
+  --p-shadow-card: 0 1px 0 0 rgb(26 26 26 / 7%), inset 0 1px 0 0 rgb(204 204 204 / 50%),
+    inset 0 -1px 0 0 rgb(0 0 0 / 17%), inset -1px 0 0 0 rgb(0 0 0 / 13%),
+    inset 1px 0 0 0 rgb(0 0 0 / 13%);
+  --p-shadow-button: inset 0 -1px 0 0 #b5b5b5, inset 0 0 0 1px rgb(0 0 0 / 10%),
+    inset 0 0.5px 0 1.5px #fff;
+  --p-shadow-button-hover: inset 0 -1px 0 0 #a8a8a8, inset 0 0 0 1px rgb(0 0 0 / 12%),
+    inset 0 0.5px 0 1.5px #fff;
+  --p-shadow-button-active: inset -1px 0 1px 0 rgb(26 26 26 / 12%),
+    inset 1px 0 1px 0 rgb(26 26 26 / 12%), inset 0 2px 1px 0 rgb(26 26 26 / 20%);
+  --p-shadow-primary: inset 0 -1px 0 1px rgb(0 0 0 / 80%), inset 0 0 0 1px #303030,
+    inset 0 0.5px 0 1.5px rgb(255 255 255 / 25%);
+  --p-shadow-primary-active: inset 0 3px 0 0 #000;
+  --p-shadow-critical: inset 0 -1px 0 1px #8e0b21, inset 0 0 0 1px #c70a24,
+    inset 0 0.5px 0 1.5px rgb(255 255 255 / 35%);
+  --p-shadow-popover: 0 4px 6px -2px rgb(26 26 26 / 20%), 0 0 0 1px rgb(0 0 0 / 8%);
+  --p-shadow-modal: 0 26px 80px 0 rgb(0 0 0 / 20%), 0 0 0 1px rgb(0 0 0 / 6%);
+  --p-shadow-inset-selected: inset 0 1px 0 0 rgb(255 255 255 / 60%), 0 1px 0 0 rgb(0 0 0 / 6%),
+    0 0 0 1px rgb(0 0 0 / 4%);
+
+  /* Motion */
+  --p-ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --p-ease-out: cubic-bezier(0.19, 0.91, 0.38, 1);
+  --p-duration-fast: 100ms;
+  --p-duration: 150ms;
+  --p-duration-slow: 250ms;
+
+  /* Layers */
+  --p-z-topbar: 30;
+  --p-z-sidebar: 40;
+  --p-z-popover: 60;
+  --p-z-toast: 90;
+
+  /* Legacy aliases still read by page stylesheets */
+  --font-sans: var(--p-font);
+  --ink: var(--p-text);
+  --muted: var(--p-text-secondary);
+  --accent: var(--p-primary);
+  --line: var(--p-border);
+  --soft: var(--p-surface-secondary);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --p-control-height: 40px;
+    --p-control-height-sm: 36px;
+    --p-control-height-lg: 44px;
+  }
+}

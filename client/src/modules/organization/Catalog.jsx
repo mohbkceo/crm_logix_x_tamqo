@@ -43,7 +43,7 @@ export function CatalogItems() {
     });
   return (
     <>
-      <PageHeader eyebrow="Catalog" title="Products & services" description="Price changes apply to new orders only; existing orders keep their own snapshot.">
+      <PageHeader title="Products & services" description="Price changes apply to new orders only; existing orders keep their own snapshot.">
         <select aria-label="Product type" value={type} onChange={(e) => setType(e.target.value)}>
           <option value="">All types</option>
           {PRODUCT_TYPES.map((t) => <option key={t} value={t}>{human(t)}</option>)}
@@ -119,7 +119,7 @@ export function Profitability() {
   const { organization } = useOrganization();
   return (
     <>
-      <PageHeader eyebrow="Finance" title="Profitability" description="Booked revenue excludes cancelled and returned orders and unconfirmed leads. Cash counts money actually received.">
+      <PageHeader title="Profitability" description="Booked revenue excludes cancelled and returned orders and unconfirmed leads. Cash counts money actually received.">
         <input type="date" aria-label="From" value={period.from} onChange={(e) => setPeriod({ ...period, from: e.target.value })} />
         <input type="date" aria-label="To" value={period.to} onChange={(e) => setPeriod({ ...period, to: e.target.value })} />
       </PageHeader>

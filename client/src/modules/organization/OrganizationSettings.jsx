@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { useApi, date, human } from "../../api";
-import { Badge, DataTable, ErrorBox, Field, Loading, Modal, PageHeader, Panel } from "../../components";
+import { Badge, DataTable, ErrorBox, Field, Loading, Modal, PageHeader, Panel, SaveBar, useToast } from "../../components";
 import { P, can, useUser } from "../../access";
 import { useOrganization } from "../../app/providers/OrganizationContext";
 import { useAction, send } from "./shared";
@@ -19,7 +19,7 @@ export function OrganizationSettings() {
   };
   return (
     <>
-      <PageHeader eyebrow="Settings" title="Organization & brands" description="Your organization, its brands and its locations." />
+      <PageHeader title="Organization & brands" description="Your organization, its brands and its locations." />
       <ErrorBox error={details.error} />
       {data && (
         <>
@@ -34,16 +34,26 @@ export function OrganizationSettings() {
 }
 
 function General({ organization, plan, manage, onSaved }) {
-  const [form, setForm] = useState({ name: organization.name, currency: organization.currency, timezone: organization.timezone });
+  const saved = { name: organization.name, currency: organization.currency, timezone: organization.timezone };
+  const [form, setForm] = useState(saved);
   const { busy, error, run } = useAction();
+  const toast = useToast();
+  const dirty = Object.keys(saved).some((key) => saved[key] !== form[key]);
+  const save = () =>
+    run(async () => {
+      await send("/org", "PATCH", form);
+      toast("Organization saved.");
+      onSaved();
+    });
   return (
-    <Panel title="General" subtitle={plan ? `Plan: ${plan.name}` : undefined}>
+    <Panel title="General" subtitle={plan ? `Plan: ${plan.name}. Name, currency and time zone apply to every member and report.` : "Name, currency and time zone apply to every member and report."}>
       <ErrorBox error={error} />
-      <form className="form-grid" onSubmit={(e) => { e.preventDefault(); run(async () => { await send("/org", "PATCH", form); onSaved(); }); }}>
+      {manage && <SaveBar dirty={dirty} busy={busy} onSave={save} onDiscard={() => setForm(saved)} />}
+      <form className="form-grid" onSubmit={(e) => { e.preventDefault(); save(); }}>
         <Field label="Name"><input disabled={!manage} required minLength={2} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-        <Field label="Currency"><input disabled={!manage} required pattern="[A-Za-z]{3}" maxLength={3} value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })} /></Field>
+        <Field label="Currency" hint="Three-letter code, for example DZD."><input disabled={!manage} required pattern="[A-Za-z]{3}" maxLength={3} value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })} /></Field>
         <Field label="Time zone"><input disabled={!manage} required value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })} /></Field>
-        {manage && <button className="primary" disabled={busy}>Save</button>}
+        {manage && <button className="primary" disabled={busy || !dirty}>Save</button>}
       </form>
     </Panel>
   );
@@ -183,7 +193,7 @@ export function Modules() {
   }
   return (
     <>
-      <PageHeader eyebrow="Settings" title="Modules" description="Turn on what your business uses. Turning a module off hides it; its data and pending work are kept." />
+      <PageHeader title="Modules" description="Turn on what your business uses. Turning a module off hides it; its data and pending work are kept." />
       <ErrorBox error={error || modules.error} />
       {pending && (
         <div className="note warning" role="alert">
@@ -203,6 +213,7 @@ export function Modules() {
             <label key={m.key} className="check-row">
               <input
                 type="checkbox"
+                className="switch"
                 disabled={busy || (!m.entitled && !m.enabled)}
                 checked={m.enabled}
                 onChange={(e) => save(e.target.checked ? [...enabled, m.key] : enabled.filter((k) => k !== m.key))}

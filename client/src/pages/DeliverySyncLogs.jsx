@@ -279,7 +279,7 @@ export function DeliverySyncLogs() {
   return (
     <>
       <PageHeader
-        eyebrow="SETTINGS / DELIVERY"
+       
         title="Delivery Synchronization"
         description="Monitor webhook reception, delivery polling and manual status checks."
       >

@@ -93,6 +93,7 @@ export function Agencies({ heading }) {
       </PageHeader>
       <ErrorBox error={error || result.error} />
       {message && <p className="note">{message}</p>}
+      <div className="panel">
       <DataTable
         rows={result.data || []}
         columns={[
@@ -125,7 +126,7 @@ export function Agencies({ heading }) {
             key: "actions",
             label: "Actions",
             render: (r) => (
-              <>
+              <div className="row-actions">
                 <Can permission={P.deliveryAgencies.update}>
                   <button
                     onClick={() =>
@@ -166,11 +167,12 @@ export function Agencies({ heading }) {
                     {r.active ? "Disable" : "Enable"}
                   </button>
                 </Can>
-              </>
+              </div>
             ),
           },
         ]}
       />
+      </div>
       {editing && (
         <Modal
           title={editing._id ? "Edit agency" : "Add agency"}

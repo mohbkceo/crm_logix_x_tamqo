@@ -252,7 +252,7 @@ export function ImportData({ heading }) {
     <>
       <PageHeader
         heading={heading}
-        eyebrow="WORKSPACE / SETTINGS / IMPORT DATA"
+       
         title="Bring external orders into the workspace."
         description="Analyze LOGIX and TAMQO Excel exports, resolve mappings, then import only the rows you approve."
       />
