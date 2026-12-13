@@ -31,6 +31,8 @@ router.post(["/register","/login"],limit,async(req,res)=>{
  await Login.create({userId:account._id,tokenHash:digest(key),expiresAt:new Date(Date.now()+maxAge),ip:req.ip});
  res.cookie(cookie,key,{...options,maxAge}).status(204).end();
 });
+import {channelRoutes,intake} from "./channels.js";
+router.post("/intake",intake);
 router.use(async(req,res,next)=>{
  const key=req.cookies[cookie];
  res.set("Cache-Control","private, no-store");
@@ -114,4 +116,5 @@ import {catalogRoutes} from "./catalog.js";
 catalogRoutes(route);
 import {orderRoutes} from "./orders.js";
 orderRoutes(route);
+channelRoutes(route);
 export default router;

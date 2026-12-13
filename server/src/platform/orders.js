@@ -1,3 +1,4 @@
+import {enqueue} from "./automations.js";
 import mongoose from "mongoose";
 import {z} from "zod";
 import {randomUUID,createHash} from "node:crypto";
@@ -24,7 +25,7 @@ function scope({member,role}){
  }
 }
 export async function emit(ctx,type,resourceId,source){
- await ctx.db.create(Event,{type,resourceId,source});
+ const event=await ctx.db.create(Event,{type,resourceId,source});await enqueue(ctx,event);
  await ctx.log(type,resourceId);
 }
 export async function createOrder(ctx,raw,channel){

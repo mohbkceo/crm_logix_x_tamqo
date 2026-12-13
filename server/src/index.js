@@ -24,10 +24,13 @@ await startDeliverySyncScheduler();
 const mediaTimer = startMediaCleanupScheduler();
 const stopWebhookProcessor = startWebhookProcessor();
 const notificationWorker = startNotificationWorker();
+const stopPlatformJobs = process.env.PLATFORM_ENABLED === "true" && process.env.PLATFORM_JOBS === "true"
+  ? (await import("./platform/automations.js")).startJobs() : () => {};
 webhookHooks.wake = notificationWorker.wake;
 for (const signal of ["SIGINT", "SIGTERM"])
   process.on(signal, () => {
     stopDeliverySyncScheduler();
+    stopPlatformJobs();
     clearInterval(mediaTimer);
     server.close(async () => {
       await stopWebhookProcessor();
