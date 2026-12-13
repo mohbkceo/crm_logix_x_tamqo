@@ -1,3 +1,4 @@
+import { legacyModel } from "../legacy/partition.js";
 import mongoose from "mongoose";
 import { actorSchema } from "./security.js";
 import { trackingSchema, imageSchema } from './tracking.js';
@@ -22,7 +23,7 @@ const create = (name, fields, indexes = []) => {
     optimisticConcurrency: true,
   });
   for (const [key, options] of indexes) s.index(key, options);
-  return mongoose.model(name, s);
+  return legacyModel(name, s);
 };
 const catalog = {
   name: { type: String, required: true, trim: true },
@@ -531,11 +532,11 @@ export const Sale = create(
     [{ phoneNumber: 1, saleDate: -1 }, {}],
   ],
 );
-export const Counter = mongoose.model(
+export const Counter = legacyModel(
   "Counter",
   new Schema({ _id: String, value: { type: Number, default: 0 } }),
 );
-export const SettingLock = mongoose.model(
+export const SettingLock = legacyModel(
   "SettingLock",
   new Schema({ _id: String, version: Number }),
 );

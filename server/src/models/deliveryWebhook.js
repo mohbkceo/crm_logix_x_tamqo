@@ -1,3 +1,4 @@
+import { legacyModel } from "../legacy/partition.js";
 import mongoose from "mongoose";
 const { Schema } = mongoose;
 
@@ -75,12 +76,12 @@ schema.index({
   receivedAt: 1,
 });
 schema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
-export const DeliveryWebhookEvent = mongoose.model(
+export const DeliveryWebhookEvent = legacyModel(
   "DeliveryWebhookEvent",
   schema,
 );
 
-export const DeliveryWebhookWorker = mongoose.model(
+export const DeliveryWebhookWorker = legacyModel(
   "DeliveryWebhookWorker",
   new Schema(
     {

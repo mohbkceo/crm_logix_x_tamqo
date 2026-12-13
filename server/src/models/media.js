@@ -1,8 +1,9 @@
+import { legacyModel } from "../legacy/partition.js";
 import mongoose from "mongoose";
 
 // Durable outbox: created before the remote upload, or in the same transaction
 // that removes its last known reference. Never use a TTL index for this queue.
-export const MediaCleanup = mongoose.model(
+export const MediaCleanup = legacyModel(
   "MediaCleanup",
   new mongoose.Schema(
     {

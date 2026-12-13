@@ -1,3 +1,4 @@
+import { legacyModel } from "../legacy/partition.js";
 import mongoose from "mongoose";
 import { actorSchema } from "./security.js";
 import {
@@ -62,7 +63,7 @@ const typeFields = {
     default: "INFO",
   },
 };
-export const IssueType = mongoose.model(
+export const IssueType = legacyModel(
   "TrackingIssueType",
   new Schema(
     {
@@ -99,7 +100,7 @@ const issueSchema = new Schema(
 issueSchema.index({ orderId: 1, requestId: 1 }, { unique: true });
 issueSchema.index({ orderId: 1, status: 1, createdAt: -1 });
 issueSchema.index({ "attachments.public_id": 1 }, { sparse: true });
-export const TrackingIssue = mongoose.model("TrackingIssue", issueSchema);
+export const TrackingIssue = legacyModel("TrackingIssue", issueSchema);
 const eventSchema = new Schema({
   orderId: { type: Schema.Types.ObjectId, ref: "Order", required: true },
   kind: { type: String, required: true },
@@ -112,8 +113,8 @@ const eventSchema = new Schema({
   data: Schema.Types.Mixed,
 });
 eventSchema.index({ orderId: 1, revision: 1 }, { unique: true });
-export const TrackingEvent = mongoose.model("TrackingEvent", eventSchema);
-export const TrackingSetting = mongoose.model(
+export const TrackingEvent = legacyModel("TrackingEvent", eventSchema);
+export const TrackingSetting = legacyModel(
   "TrackingSetting",
   new Schema(
     {

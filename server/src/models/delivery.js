@@ -1,7 +1,8 @@
+import { legacyModel } from "../legacy/partition.js";
 import mongoose from "mongoose";
 import { actorSchema } from "./security.js";
 const { Schema } = mongoose;
-export const DeliveryAgency = mongoose.model(
+export const DeliveryAgency = legacyModel(
   "DeliveryAgency",
   new Schema(
     {
@@ -53,7 +54,7 @@ const rate = new Schema(
   { timestamps: true },
 );
 rate.index({ agencyId: 1, wilayaId: 1 }, { unique: true });
-export const DeliveryRate = mongoose.model("DeliveryRate", rate);
+export const DeliveryRate = legacyModel("DeliveryRate", rate);
 
 const syncCounters = {
   scanned: { type: Number, default: 0, min: 0 },
@@ -100,7 +101,7 @@ const syncRunSchema = new Schema(
   { timestamps: true },
 );
 syncRunSchema.index({ startedAt: -1, _id: -1 });
-export const DeliverySyncRun = mongoose.model("DeliverySyncRun", syncRunSchema);
+export const DeliverySyncRun = legacyModel("DeliverySyncRun", syncRunSchema);
 
 const syncItemSchema = new Schema(
   {
@@ -141,12 +142,12 @@ const syncItemSchema = new Schema(
 );
 syncItemSchema.index({ runId: 1, createdAt: 1 });
 syncItemSchema.index({ orderId: 1, createdAt: -1 });
-export const DeliverySyncItem = mongoose.model(
+export const DeliverySyncItem = legacyModel(
   "DeliverySyncItem",
   syncItemSchema,
 );
 
-export const DeliverySyncLock = mongoose.model(
+export const DeliverySyncLock = legacyModel(
   "DeliverySyncLock",
   new Schema(
     {
@@ -159,7 +160,7 @@ export const DeliverySyncLock = mongoose.model(
   ),
 );
 
-export const DeliverySyncSettings = mongoose.model(
+export const DeliverySyncSettings = legacyModel(
   "DeliverySyncSettings",
   new Schema(
     {

@@ -1,3 +1,4 @@
+import { legacyModel } from "../legacy/partition.js";
 import mongoose from "mongoose";
 import { actorSchema } from "./security.js";
 import { BUSINESS_TYPES } from "../constants.js";
@@ -25,7 +26,7 @@ const destinationSchema = new Schema(
 // Singleton. The bot token and webhook secret never leave the server: the token
 // is AES-256-GCM encrypted with the delivery credential key and the webhook
 // secret is stored only as a SHA-256 digest.
-export const TelegramSetting = mongoose.model(
+export const TelegramSetting = legacyModel(
   "TelegramSetting",
   new Schema(
     {
@@ -118,7 +119,7 @@ outboxSchema.index({ status: 1, nextAttemptAt: 1 });
 outboxSchema.index({ status: 1, waitUntil: 1 });
 outboxSchema.index({ orderId: 1 });
 outboxSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
-export const NotificationOutbox = mongoose.model(
+export const NotificationOutbox = legacyModel(
   "NotificationOutbox",
   outboxSchema,
 );
@@ -146,7 +147,7 @@ const updateSchema = new Schema(
 );
 updateSchema.index({ status: 1, createdAt: 1 });
 updateSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
-export const TelegramUpdate = mongoose.model("TelegramUpdate", updateSchema);
+export const TelegramUpdate = legacyModel("TelegramUpdate", updateSchema);
 
 // Single-use account link codes; only a SHA-256 digest of the code is stored.
 const linkSchema = new Schema(
@@ -162,4 +163,4 @@ const linkSchema = new Schema(
 linkSchema.index({ userId: 1 });
 // Keep expired rows briefly for audit clarity, then let MongoDB remove them.
 linkSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 });
-export const TelegramLinkCode = mongoose.model("TelegramLinkCode", linkSchema);
+export const TelegramLinkCode = legacyModel("TelegramLinkCode", linkSchema);

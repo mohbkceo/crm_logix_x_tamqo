@@ -1,3 +1,4 @@
+import { legacyModel } from "../legacy/partition.js";
 import mongoose from "mongoose";
 import { BUSINESSES } from "../../../shared/permissions.js";
 
@@ -110,12 +111,12 @@ const schema = new Schema(
 );
 schema.index({ "pages._id": 1 });
 schema.index({ "profiles._id": 1 });
-export const MetaWorkspace = mongoose.model("MetaWorkspace", schema);
+export const MetaWorkspace = legacyModel("MetaWorkspace", schema);
 
 // Encrypted secrets keyed by the owning profile or page id.
 // kind CAPI_TOKEN: a profile's Conversions API token.
 // kind INTAKE_SECRET: a landing page's server-to-server signing secret.
-export const MetaSecret = mongoose.model(
+export const MetaSecret = legacyModel(
   "MetaSecret",
   new Schema(
     {
@@ -169,10 +170,10 @@ const eventSchema = new Schema(
 eventSchema.index({ state: 1, nextAttemptAt: 1 });
 eventSchema.index({ orderId: 1 });
 eventSchema.index({ business: 1, createdAt: -1 });
-export const MetaEvent = mongoose.model("MetaEvent", eventSchema);
+export const MetaEvent = legacyModel("MetaEvent", eventSchema);
 
 // Shopify webhook deliveries already processed (X-Shopify-Webhook-Id).
-export const ShopifyWebhookDelivery = mongoose.model(
+export const ShopifyWebhookDelivery = legacyModel(
   "ShopifyWebhookDelivery",
   new Schema(
     {

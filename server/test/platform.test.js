@@ -44,3 +44,22 @@ test("tenant memberships, team references, invitations, roles and session separa
  await b.post(root+"/logout").expect(204);
  await b.get(y).expect(401);
 });
+test("legacy rehearsal is additive, repeatable and does not enqueue effects",async()=>{
+ const {migrateLegacy,LegacyLink}=await import("../src/legacy/migrate.js");
+ const {Order,TamqoPlan}=await import("../src/models/index.js");
+ const {NotificationOutbox}=await import("../src/models/telegram.js");
+ const {legacyId}=await import("../src/legacy/partition.js");
+ const {insertedId}=await Order.collection.insertOne({items:[{business:"LOGIX"},{business:"TAMQO"}],logixRevenue:100,tamqoRevenue:80,deliveryCharged:10,payment:{amountPaidOnline:20},refunds:[{allocations:{LOGIX:5,TAMQO:3}}]});
+ await TamqoPlan.collection.insertOne({name:"Trial",price:23,durationDays:3});
+ const report=()=>{};
+ await migrateLegacy({report});
+ assert.equal((await Order.collection.findOne({_id:insertedId})).organizationId,undefined);
+ await migrateLegacy({apply:true,report});
+ await migrateLegacy({apply:true,report});
+ assert.equal(await LegacyLink.countDocuments(),2);
+ const order=await LegacyLink.findOne({source:"Order"});
+ assert.deepEqual(order.snapshot.allocations.map(a=>a.revenue),[100,80]);
+ assert.deepEqual(order.snapshot.allocations.map(a=>a.refunds),[[5],[3]]);
+ assert.equal(await Order.countDocuments({organizationId:legacyId}),1);
+ assert.equal(await NotificationOutbox.countDocuments(),0);
+});

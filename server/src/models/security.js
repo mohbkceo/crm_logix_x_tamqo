@@ -1,3 +1,4 @@
+import { legacyModel } from "../legacy/partition.js";
 import mongoose from "mongoose";
 import { ROLES, BUSINESSES, PERMISSIONS } from "../../../shared/permissions.js";
 import { OPERATIONAL_ROLES } from '../../../shared/tracking.js';
@@ -59,7 +60,7 @@ const sessionSchema = new Schema(
 );
 sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 export const Session = mongoose.model("Session", sessionSchema);
-export const RegistrationSetting = mongoose.model(
+export const RegistrationSetting = legacyModel(
   "RegistrationSetting",
   new Schema(
     {
@@ -85,7 +86,7 @@ const auditSchema = new Schema({
 });
 auditSchema.index({ resourceType: 1, resourceId: 1, createdAt: -1 });
 auditSchema.index({ action: 1, createdAt: -1 });
-export const AuditLog = mongoose.model("AuditLog", auditSchema);
+export const AuditLog = legacyModel("AuditLog", auditSchema);
 function safeMetadata(value) {
   if (Array.isArray(value)) return value.map(safeMetadata);
   if (!value || typeof value !== "object") return value;
