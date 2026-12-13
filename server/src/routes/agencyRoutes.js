@@ -9,6 +9,7 @@ import {
   requirePermission,
   requireBusinesses,
   requireAnyBusiness,
+  organizationBrands,
 } from "../authorization.js";
 import { AppError, assert } from "../errors.js";
 import { objectId } from "../services/filters.js";
@@ -89,9 +90,9 @@ const schema = z.object({
     .regex(/^[A-Z0-9_-]{2,30}$/),
   active: z.boolean().default(true),
   businesses: z
-    .array(z.enum(["LOGIX", "TAMQO"]))
+    .array(z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_]{1,29}$/, "Choose a brand."))
     .min(1)
-    .max(2),
+    .max(50),
   integrationType: z.enum(["API", "MANUAL"]),
   apiProvider: z.enum(["ABEX", "PROCOLIS", "MANUAL"]).optional(),
   config: z
@@ -134,7 +135,7 @@ r.get(
     if (req.query.business) {
       const businesses =
         req.query.business === "PARTNERSHIP"
-          ? ["LOGIX", "TAMQO"]
+          ? organizationBrands(req.user)
           : [req.query.business];
       requireBusinesses(req.user, businesses);
       f.$and = [{ businesses: { $all: businesses } }];

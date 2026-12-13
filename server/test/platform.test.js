@@ -351,6 +351,21 @@ test("finance summaries separate booked revenue, delivered revenue and cash per 
   ok(await legacyAdmin.get("/api/analytics/PARTNERSHIP"));
 });
 
+test("expenses, expense categories and direct sales accept the organization's own brands", async () => {
+  const category = ok(await digitalOwner.post("/api/config/expense-categories").send({ name: "Hosting", business: "CLOUDLY" }), 201);
+  ok(await digitalOwner.post("/api/expenses").send({ business: "CLOUDLY", title: "Servers", categoryId: category._id, amount: 3000 }), 201);
+  const legacyCode = await digitalOwner.post("/api/expenses").send({ business: "LOGIX", title: "Not ours", amount: 1 });
+  assert.ok([400, 403].includes(legacyCode.status));
+  assert.equal((await digitalOwner.post("/api/sales").send({})).body.error.code, "MODULE_DISABLED");
+  ok(await digitalOwner.put("/api/org/modules").send({ modules: ["subscriptions", "marketing", "directSales"] }));
+  ok(await digitalOwner.post("/api/sales").send({ fullName: "Walk-in", phoneNumber: "0550000005", amount: 1500, business: "CLOUDLY", catalogItemId: digitalDownload._id }), 201);
+  const summary = ok(await digitalOwner.get("/api/org/finance/summary"));
+  assert.equal(summary.brands.find((b) => b.brandCode === "CLOUDLY").expenses, 3000);
+  // The legacy workspace never sees them.
+  const legacyExpenses = ok(await legacyAdmin.get("/api/expenses?business=ALL"));
+  assert.ok(!(legacyExpenses.items || legacyExpenses).some((e) => e.business === "CLOUDLY"));
+});
+
 test("modules are enforced on the backend and respect plan entitlements and pending work", async () => {
   ok(await shopOwner.get("/api/auto-orders"));
   const off = ok(await shopOwner.put("/api/org/modules").send({ modules: ["delivery", "marketing"] }));

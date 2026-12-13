@@ -9,6 +9,7 @@ import {
   orderScope,
   requirePermission,
   saleScope,
+  organizationBrands,
 } from "../authorization.js";
 import { normalizePhone } from "../domain/order.js";
 import { assert } from "../errors.js";
@@ -98,7 +99,7 @@ customerRoutes.get(
         },
       },
     ]);
-    const business = ["LOGIX", "TAMQO"].includes(query.context)
+    const business = organizationBrands(user).includes(query.context)
       ? query.context
       : null;
     const value = business
@@ -169,7 +170,7 @@ customerRoutes.get(
     const customer = await accessibleCustomer(req);
     const context = req.query.context;
     const filter = saleScope(req.user, !can(req.user, P.sales.viewAll));
-    if (["LOGIX", "TAMQO"].includes(context)) filter.business = context;
+    if (organizationBrands(req.user).includes(context)) filter.business = context;
     // Direct sales have no customer ID. Match the exact Algerian mobile
     // identity, allowing the separators supported by normalizePhone().
     const digits = customer.normalizedPhone?.match(/^\+213([5-7]\d{8})$/)?.[1];

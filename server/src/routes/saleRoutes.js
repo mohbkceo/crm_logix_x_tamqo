@@ -11,6 +11,7 @@ import {
   requireBusinesses,
   requireOwnOrAll,
   saleScope,
+  organizationBrands,
 } from "../authorization.js";
 import { audit } from "../models/security.js";
 import { transaction } from "../services/orderService.js";
@@ -32,7 +33,7 @@ const schema = z.object({
   address: z.string().trim().max(500).default(""),
   amount: money,
   quantity: z.number().int().min(1).max(100000).default(1),
-  business: z.enum(["LOGIX", "TAMQO"]),
+  business: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_]{1,29}$/, "Choose a brand."),
   catalogItemId: z.string().min(1),
   saleDate: z
     .string()
@@ -60,7 +61,7 @@ async function dataFor(input, user, existing) {
     String(existing.catalogItemId) === data.catalogItemId;
   const catalogItem = await resolveCatalogItem(data.business, catalogId, {
     allowInactive: Boolean(sameCatalog),
-    message: `Select an active ${data.business === "LOGIX" ? "Logix product" : "Tamqo plan"}.`,
+    message: data.business === "LOGIX" ? "Select an active Logix product." : data.business === "TAMQO" ? "Select an active Tamqo plan." : "Select an active product or service.",
   });
   const saleDate = new Date(data.saleDate + "T00:00:00+01:00");
   assert(
@@ -77,7 +78,7 @@ async function dataFor(input, user, existing) {
 
 router.get("/", async (req, res) => {
   const business = String(req.query.business || "").toUpperCase();
-  assert(["LOGIX", "TAMQO", "ALL"].includes(business), "Choose Tamqo or Logix sales.");
+  assert([...organizationBrands(req.user), "ALL"].includes(business), "Choose a brand.");
   if (business !== "ALL") requireBusinesses(req.user, [business]);
   const access = ownOrAllScope(
       req.user,

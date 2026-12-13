@@ -87,6 +87,8 @@ Authentication is mandatory. Sessions use opaque random tokens in HTTP-only, Sam
 
 ## Architecture
 
+The application is a multi-tenant platform: the Logix × Tamqo workspace is one organization, and other companies can sign up and run their own organizations on the same deployment. See [Multi-tenant platform](docs/platform.md) for tenant isolation, compatibility adapters, the `npm run platform:migrate` backfill, deployment and rollback.
+
 ### ERP navigation and business context
 
 The workspace opens at `/workspace`. Its overview links to scoped queues, My Work combines departmental and commercial responsibilities, and Activity reads persisted order and tracking events. Commercial, Operations, Finance, Catalog, Intelligence, Organization, and Settings share a permission-aware application shell. The account menu holds profile settings, sessions, and display preferences.

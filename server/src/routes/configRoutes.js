@@ -5,7 +5,7 @@ import { configModels, OrderSource, SettingLock } from "../models/index.js";
 import { transaction } from "../services/orderService.js";
 import { assert } from "../errors.js";
 import { objectId } from "../services/filters.js";
-import { P, can, hasBusinessAccess } from "../authorization.js";
+import { P, can, hasBusinessAccess, organizationBrands } from "../authorization.js";
 import { audit } from "../models/security.js";
 const router = Router();
 const resources = {
@@ -47,7 +47,8 @@ router.use(async (req, _res, next) => {
     if (key === "expense-categories" && req.method !== "GET") {
       if (req.body.business)
         assert(
-          hasBusinessAccess(req.user, req.body.business),
+          organizationBrands(req.user).includes(String(req.body.business).toUpperCase()) &&
+            hasBusinessAccess(req.user, String(req.body.business).toUpperCase()),
           "Business access denied",
           403,
         );
@@ -113,7 +114,7 @@ const schemas = {
   }),
   "expense-categories": z.object({
     name,
-    business: z.enum(["TAMQO", "LOGIX"]),
+    business: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_]{1,29}$/, "Choose a brand."),
     active: z.boolean().default(true),
     sortOrder,
   }),

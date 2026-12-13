@@ -5,7 +5,7 @@ import { assert } from "../errors.js";
 import { pagination, escapeRegex, objectId } from "../services/filters.js";
 import { reportingRange, dateKey } from "../domain/period.js";
 import { expenseSummary } from "../services/analyticsService.js";
-import { P, can, requireBusinesses, saleScope } from "../authorization.js";
+import { P, can, requireBusinesses, saleScope, organizationBrands } from "../authorization.js";
 import { audit } from "../models/security.js";
 import { transaction } from "../services/orderService.js";
 const router = Router();
@@ -28,15 +28,15 @@ router.use(async (req, _res, next) => {
     const business =
       req.method === "GET" ? req.query.business : req.body.business;
     assert(
-      ["TAMQO", "LOGIX"].includes(business),
-      "Choose Tamqo or Logix expenses.",
+      organizationBrands(req.user).includes(business),
+      "Choose a brand for these expenses.",
     );
     requireBusinesses(req.user, [business]);
   }
   next();
 });
 const schema = z.object({
-  business: z.enum(["TAMQO", "LOGIX"]),
+  business: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_]{1,29}$/, "Choose a brand."),
   title: z.string().trim().min(1).max(200),
   categoryId: z.string().optional(),
   description: z.string().max(2000).default(""),
