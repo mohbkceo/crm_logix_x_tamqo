@@ -1,3 +1,5 @@
+import {admin,isAdmin} from "./admin.js";
+import {financeRoutes} from "./finance.js";
 import { Router } from "express";
 import {rateLimit} from "express-rate-limit";
 import bcrypt from "bcryptjs";
@@ -45,9 +47,10 @@ router.post("/logout",async(req,res)=>{
  await Login.updateOne({_id:req.login._id},{revokedAt:new Date()});
  res.clearCookie(cookie,options).status(204).end();
 });
+router.use("/admin",admin);
 router.get("/me",async(req,res)=>{
  const ids=await Member.distinct("organizationId",{userId:req.account._id,disabled:{$ne:true}});
- res.json({name:req.account.name,organizations:await Organization.find({_id:{$in:ids},legacy:{$ne:true},status:"active"}).select("name")});
+ res.json({isAdmin:isAdmin(req.account),name:req.account.name,organizations:await Organization.find({_id:{$in:ids},legacy:{$ne:true},status:"active"}).select("name")});
 });
 router.post("/organizations",async(req,res)=>{
  const data=z.object({name,template:z.enum(Object.keys(templates)),modules:selection.optional(),currency:z.string().regex(/^[A-Z]{3}$/)}).strict().parse(req.body);
@@ -117,4 +120,5 @@ catalogRoutes(route);
 import {orderRoutes} from "./orders.js";
 orderRoutes(route);
 channelRoutes(route);
+financeRoutes(route);
 export default router;

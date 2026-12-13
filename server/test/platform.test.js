@@ -144,3 +144,26 @@ test("channel pricing, secret masking, subscription activation and stale job rec
  assert.equal(sent,1);
  assert.equal((await Job.findOne()).status,"review");
 });
+test("platform metadata has no implicit tenant privileges and holds are excluded from finance",async()=>{
+ const a=await signup("admin@example.test"),b=await signup("biz@example.test");
+ const {Account}=await import("../src/platform/store.js");
+ const admin=root+"/admin";
+ await a.get(admin).expect(403);
+ process.env.PLATFORM_ADMIN_IDS=String((await Account.findOne({email:"admin@example.test"}))._id);
+ const org=await create(b,"Ecommerce"),x=path(org);
+ await a.get(x+"/orders").expect(403);
+ await a.get(admin).expect(200);
+ await b.get(admin).expect(403);
+ await a.patch(admin+"/"+org).send({status:"active",plan:"Trial",entitlements:[]}).expect(409);
+ const brandId=(await b.get(x+"/brands")).body[0]._id;
+ const p=await b.post(x+"/products").send({brandId,sku:"S",kind:"service",name:"Service",price:100,cost:30}).expect(200);
+ const order=(await b.post(x+"/orders").send({customer:{name:"Client",phone:"12345678"},key:"book",items:[{productId:p.body._id,quantity:2}]}).expect(200)).body;
+ const report=async()=> (await b.get(x+"/finance").expect(200)).body;
+ assert.equal((await report()).outstanding,0);
+ await b.post(x+"/expenses").send({title:"Rent",amount:20,key:"rent"}).expect(200);
+ for(const [revision,action] of ["confirm","pay","advance","refund"].entries()){
+ await b.post(x+"/orders/"+order._id).send({revision,action,method:"online",amount:action==="pay"?200:10}).expect(200);
+ }
+ const r=await report();
+ assert.equal(r.operatingResult,110);assert.equal(r.netCollected,190);
+});

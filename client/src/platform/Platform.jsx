@@ -115,17 +115,18 @@ function OrderRow({order:o,can,flows,save}){
 function Workspace({base,ctx}){
  const can=p=>ctx.permissions.includes(p);
  const [section,setSection]=useState("Overview"),[secret,setSecret]=useState(""),[brand,setBrand]=useState("");
- const pages=[["Overview"],["Orders","orders"],["Customers","orders"],["Products","catalog"],["Workflows","catalog"],["Finance","finance"],["Channels","channels"],["Members","members"],["Roles","members"],["Brands","settings"],["Locations","settings"],["Teams","members"],["Modules","settings"],["Activity","audit"]].filter(([,p])=>!p||can(p));
+ const pages=[["Overview"],["Orders","orders"],["Customers","orders"],["Products","catalog"],["Workflows","catalog"],["Finance","finance"],["Expenses","finance"],["Connections","settings"],...(ctx.enabled.includes("automations")?[["Rules","settings"],["Jobs","settings"]]:[]),["Channels","channels"],["Members","members"],["Roles","members"],["Brands","settings"],["Locations","settings"],["Teams","members"],["Modules","settings"],["Activity","audit"]].filter(([,p])=>!p||can(p));
  const path="/"+section.toLowerCase();
  const read=p=>root+base+p;
  const brands=useApi(read("/brands")),products=useApi(can("catalog")?read("/products"):null),flows=useApi(can("catalog")?read("/workflows"):null),custom=useApi(can("members")?read("/roles"):null);
+ const connections=useApi(can("settings")?read("/connections"):null);
  const list=useApi(["Overview","Modules"].includes(section)?null:read(path),{keepPreviousData:false});
  const save=async(body,url=path)=>{
  setSecret("");
  const result=await send(base+url,body,url==="/modules"?"PUT":"POST");
  if(url==="/modules")location.reload();
  if(result.token||result.key)setSecret(result.token||result.key);
- list.reload();brands.reload();products.reload();flows.reload();custom.reload();
+ list.reload();connections.reload();brands.reload();products.reload();flows.reload();custom.reload();
  };
  const all=products.data||[],definitions=flows.data||[];
  const org=ctx.organization;
@@ -147,9 +148,17 @@ function Workspace({base,ctx}){
  {secret&&<p role="status">Copy this private code now. It will only appear once. <code>{secret}</code></p>}
  {list.error&&<p role="alert">{list.error}</p>}
  {["Products","Orders"].includes(section)&&<label>Filter by brand<select value={brand} onChange={e=>setBrand(e.target.value)}><option value="">All brands</option>{brands.data?.map(b=><option key={b._id} value={b._id}>{b.name}</option>)}</select></label>}
+ {section==="Expenses"&&<Form label="Record expense" submit={v=>save({...v,key:crypto.randomUUID(),amount:Number(v.amount)})}><Input label="Expense title" name="title"/><Input name="amount" label="Amount in minor units" min="1" type="number"/></Form>}
+ {section==="Connections"&&<Form label="Connect Telegram" submit={saveOne}><Input name="name" label="Connection name"/><Input type="password" name="token" label="Bot token" autoComplete="off"/><Input name="chat" label="Chat ID"/></Form>}
+ {section==="Rules"&&<Form label="Enable notification" submit={v=>save({...v,action:"telegram"})}><Select name="connectionId" label="Verified bot" options={(connections.data||[]).filter(c=>c.verifiedAt)}/><Select name="trigger" label="Event" options={["order.created","order.confirmed","order.cancelled","order.refunded","payment.received","workflow.stage.changed","fulfillment.completed","subscription.activated"]}/><Select name="source" label="Source" options={["all",...channelTypes]}/></Form>}
+ {section==="Finance"&&<p>All amounts are in minor units. Revenue includes completed orders only. Operating result requires a cost for each item.</p>}
  {section==="Finance"&&list.data&&Object.entries(list.data).map(([key,value])=><article key={key}>{key} · {value}</article>)}
  {list.loading?<p>Loading…</p>:Array.isArray(list.data)&&<Records rows={list.data.filter(row=>!brand||row.brandId===brand||row.items?.some(i=>i.product.brandId===brand))} render={row=>{
  if(section==="Orders")return <OrderRow order={row} can={can} flows={definitions} save={body=>save(body,path+"/"+row._id)}/>;
+ if(section==="Connections")return <>{row.name} · {row.verifiedAt?"Verified":"Unverified"}<Form label="Test bot token" submit={()=>save({},"/connections/"+row._id+"/test")}/></>;
+ if(section==="Rules")return row.trigger+" · "+row.source+" → "+row.action;
+ if(section==="Jobs")return row.type+" · "+row.status+" · attempts "+row.attempts;
+ if(section==="Expenses")return row.title+" · "+row.amount+" minor units";
  if(section==="Activity")return row.action+" · "+new Date(row.createdAt).toLocaleString();
  if(section==="Products")return row.name+" · "+row.sku+" · "+row.price+" "+row.currency+" minor units";
  if(section==="Workflows")return row.name+" v"+row.version+" · "+row.stages.map(s=>s.name).join(" → ");
@@ -158,14 +167,29 @@ function Workspace({base,ctx}){
  </section></div>;
  function saveOne(body){return save(body)}
 }
+function Administration(){
+ const state=useApi(root+"/admin");
+ if(!state.data)return <p>{state.error||"Loading…"}</p>;
+ const {health,organizations,accounts,usage,audit,jobs}=state.data;
+ return <section><a href="/platform">Back to workspaces</a><h1>Platform administration</h1><p>Database {health} · {accounts.length} accounts</p>
+ <h2>Organizations</h2>
+ <Records rows={organizations} render={org=><><strong>{org.name}</strong> · {usage.find(u=>u._id===org._id)?.members||0} members
+ <Form label="Update organization" submit={async(v,d)=>{await send("/admin/"+org._id,{plan:v.plan,status:v.status,entitlements:d.getAll("entitlements")},"PATCH");state.reload()}}>
+ <Input name="plan" label="Plan" defaultValue={org.plan}/><Select name="status" label="Status" options={["active","suspended"]} defaultValue={org.status}/>
+ <Checks name="entitlements" values={modules} defaults={org.entitlements}/></Form></>}/>
+ <h2>Automation jobs</h2><Records rows={jobs} render={j=>j._id+" · "+j.count}/>
+ <h2>Accounts</h2><Records rows={accounts}/>
+ <h2>Security events</h2><Records rows={audit} render={entry=>entry.action+" · "+entry.actorId+" · "+new Date(entry.createdAt).toLocaleString()}/>
+ </section>
+}
 export default function Platform(){
  const org=new URLSearchParams(location.search).get("org");
  const me=useApi(root+"/me");
  const base=org?"/organizations/"+encodeURIComponent(org):null;
  const ctx=useApi(base&&me.data?root+base:null);
  return <main className="platform">{me.loading?<p>Loading…</p>:!me.data?<SignIn/>:<>
- <header><strong>Workspace</strong><select aria-label="Organization" value={org||""} onChange={e=>location.assign(link(e.target.value))}><option value="">Create or join</option>{me.data.organizations.map(o=><option key={o._id} value={o._id}>{o.name}</option>)}</select>
+ <header><strong>Workspace</strong>{me.data.isAdmin&&<a href="/platform?admin">Platform administration</a>}<select aria-label="Organization" value={org||""} onChange={e=>location.assign(link(e.target.value))}><option value="">Create or join</option>{me.data.organizations.map(o=><option key={o._id} value={o._id}>{o.name}</option>)}</select>
  <button onClick={async()=>{await send("/logout");location.replace(link())}}>Sign out</button></header>
- {!org?<Setup/>:ctx.error?<p role="alert">{ctx.error}</p>:ctx.data?<Workspace key={org} ctx={ctx.data} base={base}/>:<p>Loading…</p>}
+ {me.data.isAdmin&&new URLSearchParams(location.search).has("admin")?<Administration/>:!org?<Setup/>:ctx.error?<p role="alert">{ctx.error}</p>:ctx.data?<Workspace key={org} ctx={ctx.data} base={base}/>:<p>Loading…</p>}
  </>}</main>
 }
