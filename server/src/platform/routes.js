@@ -110,4 +110,6 @@ route("post","/invite","members",async({db,member,log},body)=>{
  const invite=await db.create(Invitation,{...data,digest:digest(key),expiresAt:new Date(Date.now()+86400000)});
  await log("member.invited",invite._id);return {token:key};
 });
+import {catalogRoutes} from "./catalog.js";
+catalogRoutes(route);
 export default router;

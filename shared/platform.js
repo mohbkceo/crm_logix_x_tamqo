@@ -20,3 +20,6 @@ export const roles={
  "Marketing Manager":["catalog","channels"],
  Viewer:["catalog","orders"]
 };
+export const types=["physical","customized","digital","service","subscription","bundle"];
+export const channelTypes=["manual","landing","shopify","telegram","website","api","direct","import"];
+export const milestones=["new","confirmed","design","production","ready","shipped","delivered","activated","completed"];

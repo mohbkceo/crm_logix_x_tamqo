@@ -63,3 +63,16 @@ test("legacy rehearsal is additive, repeatable and does not enqueue effects",asy
  assert.equal(await Order.countDocuments({organizationId:legacyId}),1);
  assert.equal(await NotificationOutbox.countDocuments(),0);
 });
+test("scoped SKUs, dynamic brands and conditional product requirements",async()=>{
+ const a=await signup("shop@example.test");
+ const x=path(await create(a,"Ecommerce")),y=path(await create(a,"Subscriptions"));
+ const brandId=(await a.get(x+"/brands")).body[0]._id;
+ const product={brandId,name:"Product",sku:"a-1",price:100,kind:"physical"};
+ await a.post(x+"/products").send(product).expect(200);
+ await a.post(x+"/products").send(product).expect(409);
+ await a.post(y+"/products").send(product).expect(404);
+ const plan={...product,brandId:(await a.get(y+"/brands")).body[0]._id,kind:"subscription",subscription:{durationDays:90,renewable:true}};
+ await a.post(y+"/products").send({...plan,shipping:true}).expect(400);
+ await a.post(y+"/products").send(plan).expect(200);
+ await a.post(x+"/products").send({...plan,brandId}).expect(403);
+});
