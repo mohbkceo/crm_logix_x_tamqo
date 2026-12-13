@@ -112,4 +112,6 @@ route("post","/invite","members",async({db,member,log},body)=>{
 });
 import {catalogRoutes} from "./catalog.js";
 catalogRoutes(route);
+import {orderRoutes} from "./orders.js";
+orderRoutes(route);
 export default router;
