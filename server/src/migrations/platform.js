@@ -72,7 +72,9 @@ export const tenantModels = () =>
   mongoose
     .modelNames()
     .map((name) => mongoose.model(name))
-    .filter((m) => m.schema.path("organizationId") && !["Membership", "Organization"].includes(m.modelName));
+    // Sessions only remember the organization a browser selected; they are
+    // not organization data and are never stamped.
+    .filter((m) => m.schema.path("organizationId") && !["Membership", "Organization", "Session"].includes(m.modelName));
 
 // Collections introduced by the platform (created, not migrated).
 const PLATFORM_MODELS = new Set(["Brand", "Location", "Role", "Team", "Invitation", "Workflow", "CatalogItem", "DomainEvent", "Automation", "AutomationRun"]);

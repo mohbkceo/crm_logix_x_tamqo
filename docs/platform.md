@@ -205,7 +205,29 @@ Browser-verified (local preview): legacy workspace unchanged, platform
 administration, onboarding, catalog, generic order form, workflow
 transition, organization switch and URL isolation.
 
-## 8. Known limitations (not done in this change)
+## 8. Production rehearsal (2026-12-13)
+
+Run locally on a restore of the production database (41 collections,
+634,837 documents, 595 orders, 616,163 delivery sync log rows); Atlas was
+never written to.
+
+| Step | Result |
+|---|---|
+| Old code (main), baseline | 616 read endpoints, all 200: analytics for ALL/LOGIX/TAMQO/PARTNERSHIP over four periods, employee analytics, overview, config, users, agencies, expenses, sales, tracking, every order page, every customer page and all 580 visible order details. |
+| New code deployed, before backfill | Identical values. Differences: ties in capped rankings (top customers, top wilaya) listed in another order — ranked amounts identical; new `signupSource` field on users. |
+| Dry run | 0 changes. |
+| `--apply` | 54 s. Every record stamped; 595 order allocations derived; before/after fingerprint identical; 0 unowned records; 0 allocation mismatches. |
+| `--validate`, second `--apply` | No differences; second run modified nothing. |
+| `--replace-indexes` | 10 superseded global unique indexes replaced. |
+| New code after migration | Identical values to the baseline (same exceptions as above). |
+| Rollback (old code on migrated data) | Identical values to the baseline; old global indexes rebuilt on start. |
+| Storage (data + indexes) | 324.7 MB → 371.5 MB (+~47 MB). Production uses ~318 MB of a 512 MB Atlas quota. |
+
+Also found and fixed: the migration stamped login sessions; sessions are now
+excluded. Every restart (old code included) touches the ABEX agency's
+`updatedAt` through the existing startup upsert.
+
+## 9. Known limitations (not done in this change)
 
 - Historical analytics/report pages (`analyticsService`, Reports) remain
   Logix/Tamqo-shaped; other organizations get totals there and per-brand
