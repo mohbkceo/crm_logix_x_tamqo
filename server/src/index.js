@@ -25,7 +25,9 @@ const mediaTimer = startMediaCleanupScheduler();
 const stopWebhookProcessor = startWebhookProcessor();
 const notificationWorker = startNotificationWorker();
 const stopPlatformJobs = process.env.PLATFORM_ENABLED === "true" && process.env.PLATFORM_JOBS === "true"
-  ? (await import("./platform/automations.js")).startJobs() : () => {};
+  ? (await import("./platform/automations.js")).startJobs(
+      (await import("./platform/subscriptions.js")).expireSubscriptions,
+    ) : () => {};
 webhookHooks.wake = notificationWorker.wake;
 for (const signal of ["SIGINT", "SIGTERM"])
   process.on(signal, () => {
