@@ -239,10 +239,12 @@ excluded. Every restart (old code included) touches the ABEX agency's
   only be allocated `WHOLE` through the API.
 - Order editing for workflow orders (non-legacy) is not available in the UI;
   they change through their workflow.
-- Meta settings, landing-page administration, Telegram destination filters,
-  Excel import and the delivery agency/ABEX screens are still built around
-  the legacy business codes; the server is organization-scoped, the screens
-  are only verified for the legacy workspace.
+- Landing pages are managed per brand in Marketing → Landing pages for every
+  organization ([landing page studio](landing-studio.md)). The older Meta
+  Tracking settings screen, Telegram destination filters, Excel import and
+  the delivery agency/ABEX screens are still built around the legacy business
+  codes; the server is organization-scoped, those screens are only verified
+  for the legacy workspace.
 - Shopify connections are environment-based and legacy-only; per-organization
   encrypted Shopify credentials are not implemented.
 - The delivery sync scheduler, its settings and run logs, and ABEX API traffic

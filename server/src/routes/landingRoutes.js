@@ -8,6 +8,7 @@ import { DeliveryAgency, DeliveryRate } from "../models/delivery.js";
 import { MetaWorkspace, workspaceBrand } from "../models/meta.js";
 import { resolveCatalogItem } from "../services/catalogService.js";
 import { createIntakeOrder, publicIntakeConfig, trackingProfile } from "../services/intake/intakeService.js";
+import { countLandingEvent } from "../modules/landing/counters.js";
 import {
   BUILTIN_PAGES,
   findBuiltinPage,
@@ -110,7 +111,7 @@ async function checkoutConfig(found) {
 // checkout returns so the order keeps this visit's dataset.
 function visitTracking(found) {
   const config = publicIntakeConfig(found);
-  const profile = trackingProfile(found.workspace, found.page);
+  const profile = trackingProfile(found.workspace, found.page, found.trackingWorkspace);
   return {
     pixelId: config.pixel?.pixelId || null,
     events: config.pixel?.events || [],
@@ -209,7 +210,18 @@ for (const def of Object.values(BUILTIN_PAGES)) {
     const html = template();
     if (!found || !html) return res.status(503).type("html").send(unavailablePage);
     const config = publicConfig(await checkoutConfig(found), found);
+    countLandingEvent(found.workspace.organizationId, found.page._id, "visits", req);
     res.type("html").send(render(def, html, config, publishedUrl(def)));
+  });
+
+  // Anonymous checkout-start counter (Landing Pages performance).
+  router.post("/api/event", express.json({ limit: "1kb" }), async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (req.body?.type === "checkout_start") {
+      const found = await load();
+      if (found) countLandingEvent(found.workspace.organizationId, found.page._id, "checkoutStarts", req);
+    }
+    res.status(204).end();
   });
 
   router.get("/api/config", async (_req, res) => {

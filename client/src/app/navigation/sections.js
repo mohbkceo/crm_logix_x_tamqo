@@ -15,6 +15,10 @@ import {
   House,
   KanbanSquare,
   Layers,
+  LayoutTemplate,
+  ChartLine,
+  Megaphone,
+  Sparkles,
   ListChecks,
   Package,
   PackageSearch,
@@ -44,6 +48,12 @@ export const analyticsRead = [
   P.analytics.viewOwn,
   P.analytics.viewBusiness,
   P.analytics.viewGlobal,
+];
+export const landingRead = [
+  P.landingPages.view,
+  P.landingPages.manage,
+  P.landingPages.publish,
+  P.meta.manage,
 ];
 export const trackingSettings = [
   P["tracking.settings"].manage,
@@ -114,6 +124,21 @@ export const sections = [
       }),
     ],
     { icon: Boxes, aliases: ["/tracking", "/operations/order"] },
+  ],
+  [
+    "Marketing",
+    [
+      entry("/marketing/landing-pages", "Landing pages", LayoutTemplate, landingRead, {
+        index: true, module: "marketing", keywords: "landing page lp ai generate sections publish",
+      }),
+      entry("/marketing/performance", "Page performance", ChartLine, landingRead, {
+        module: "marketing", keywords: "landing conversion roas spend ad set",
+      }),
+      entry("/marketing/ad-accounts", "Ad accounts", Megaphone, [P.meta.manage], {
+        module: "marketing", keywords: "meta facebook ad account dataset pixel agency share",
+      }),
+    ],
+    { icon: Megaphone },
   ],
   [
     "Customers",
@@ -267,6 +292,11 @@ export const sections = [
         module: "automations",
         description: "Rules that react to order events with predefined actions.",
         keywords: "rules triggers webhooks",
+      }),
+      entry("/settings/ai", "AI Configuration", Sparkles, [P.ai.manage, P.landingPages.view, P.landingPages.manage], {
+        module: "marketing",
+        description: "OpenAI keys, image models, quality and spending limits for each brand.",
+        keywords: "openai gpt image api key ai generation",
       }),
       entry("/settings/integrations", "Integrations", Plug, [
         P.meta.manage,

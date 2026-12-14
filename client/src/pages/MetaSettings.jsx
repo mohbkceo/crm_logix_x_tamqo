@@ -1117,11 +1117,12 @@ function BusinessSettings({ business }) {
               <BuiltinPage key={page._id} page={page} data={data} base={base} edit={edit} reload={reload} setFeedback={setFeedback} />
             ))}
             {!data.pages.some((p) => p.builtinKey) && <p className="detail-body">The built-in landing page registers itself when the server starts.</p>}
+            {data.pages.some((p) => p.managedBy === "STUDIO") && <p className="detail-body">Landing pages created in Marketing → Landing pages are managed there (checkout, tracking and integrations). Their conversion rules and events still appear in this screen.</p>}
           </Panel>
-          {data.pages.some((p) => !p.builtinKey) && (
+          {data.pages.some((p) => !p.builtinKey && p.managedBy !== "STUDIO") && (
             <Panel title="External integrations" subtitle="Pages hosted elsewhere that sign their requests with an intake secret (kept for future integrations).">
               <DataTable
-                rows={data.pages.filter((p) => !p.builtinKey)}
+                rows={data.pages.filter((p) => !p.builtinKey && p.managedBy !== "STUDIO")}
                 columns={[
                   { key: "name", label: "Page", render: (row) => <div>{row.name}<br /><small>{row.url}</small></div> },
                   { key: "profileId", label: "Profile", render: (row) => profileName(row.profileId) },

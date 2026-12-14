@@ -19,5 +19,11 @@ export function track(event, properties = {}, once) {
   if (meta) metaEvent(meta[0], meta[1], once ? `${meta[0]}:${once}` : meta[0])
   if (once && seen.has(event + ':' + once)) return
   if (once) seen.add(event + ':' + once)
+  // Anonymous checkout-start counter for the ERP (no identifiers, no cookies).
+  if (event === 'logix_checkout_initiation') {
+    try {
+      navigator.sendBeacon?.('api/event', new Blob([JSON.stringify({ type: 'checkout_start' })], { type: 'application/json' }))
+    } catch { /* counting is best effort */ }
+  }
   if (Array.isArray(globalThis.dataLayer)) globalThis.dataLayer.push({ event, ...properties })
 }

@@ -81,6 +81,12 @@ const Profitability = screen(catalogPages, "Profitability");
 const GenericOrderForm = screen(() => import("../../modules/organization/GenericOrderForm"), "GenericOrderForm");
 const PlatformAdmin = screen(() => import("../../modules/platform/PlatformAdmin"), "PlatformAdmin");
 const Security = screen(settings, "Security");
+const landing = () => import("../../modules/landing/LandingPages");
+const LandingPages = screen(landing, "LandingPages");
+const LandingPerformance = screen(landing, "LandingPerformance");
+const LandingEditor = screen(() => import("../../modules/landing/LandingEditor"), "LandingEditor");
+const AiConfiguration = screen(() => import("../../modules/landing/AiConfiguration"), "AiConfiguration");
+const MetaAssets = screen(() => import("../../modules/landing/MetaAssets"), "MetaAssets");
 
 function Unavailable() {
   return (
@@ -366,6 +372,11 @@ export function WorkspaceRoutes({ user, business, compact, onDensityChange }) {
       <Route path="/catalog/items" element={page("/catalog/items", <CatalogItems />)} />
       <Route path="/finance/profitability" element={page("/finance/profitability", <Profitability />)} />
       <Route path="/platform" element={page("/platform", <PlatformAdmin />)} />
+      <Route path="/marketing/landing-pages" element={page("/marketing/landing-pages", <LandingPages key={business} />)} />
+      <Route path="/marketing/landing-pages/:id" element={page("/marketing/landing-pages", <LandingEditor key={location.pathname} />)} />
+      <Route path="/marketing/performance" element={page("/marketing/performance", <LandingPerformance key={business} />)} />
+      <Route path="/marketing/ad-accounts" element={page("/marketing/ad-accounts", <MetaAssets />)} />
+      <Route path="/settings/ai" element={page("/settings/ai", <AiConfiguration />)} />
       <Route path="/account/profile" element={<Profile />} />
       <Route
         path="/account/sessions"

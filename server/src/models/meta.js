@@ -51,8 +51,13 @@ const pageSchema = new Schema({
   // Stable key of a landing page whose source is in this repository
   // (landing-pages/<key>). Built-in pages are registered automatically.
   builtinKey: String,
+  // "STUDIO": the integration record of a page managed in Landing Pages.
+  managedBy: String,
   url: String,
   profileId: Schema.Types.ObjectId,
+  // Meta workspace of the profile when it belongs to another brand whose
+  // dataset is shared with this brand (MetaAssetGrant). Empty: own brand.
+  profileWorkspaceId: String,
   enabled: Boolean,
   events: [String],
   // Order intake connection (server to server).

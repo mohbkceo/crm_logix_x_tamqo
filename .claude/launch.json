@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "local-dev",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "-e",
+        "Object.assign(process.env,{PORT:'4000',WEB_PORT:'5173',ABEX_WEBHOOK_ENABLED:'false',ABEX_WEBHOOK_AGENCY_ID:'',ABEX_WEBHOOK_SECRET:'',ABEX_WEBHOOK_DESTINATION_ID:'',ABEX_WEBHOOK_PROCESSING_ENABLED:'false',ABEX_WRITES_ENABLED:'false',DELIVERY_SYNC_ENABLED:'false',DELIVERY_API_BASE_URL:'http://127.0.0.1:9',ABEX_API_KEY:'',DELIVERY_API_TOKEN:'',DELIVERY_API_KEY:'',LOCAL_DB_PATH:require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'logix-preview-'))});import(require('node:url').pathToFileURL('scripts/_local-dev-fresh.tmp.mjs').href)"
+      ],
+      "port": 5173
+    }
+  ]
+}

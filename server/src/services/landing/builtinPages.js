@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { MetaWorkspace } from "../../models/meta.js";
 import { config } from "../../config.js";
 import { DEFAULT_CONVERSION_RULES } from "../../../../shared/confirmation.js";
+import { withTrackingWorkspace } from "../intake/intakeService.js";
 
 // Landing pages whose source lives in this repository (landing-pages/<key>).
 // Presentation is fixed in code; tracking profile, events, product mappings,
@@ -78,7 +79,7 @@ export async function findBuiltinPage(key) {
   if (!def) return null;
   const workspace = await MetaWorkspace.findById(def.business).lean();
   const page = workspace?.pages?.find((p) => p.builtinKey === key);
-  return page ? { def, workspace, page } : null;
+  return page ? { def, ...(await withTrackingWorkspace({ workspace, page })) } : null;
 }
 
 // Signed tracking assignment given to a visitor when the page is rendered.

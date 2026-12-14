@@ -33,6 +33,10 @@ import { metaRoutes, publicMetaConfig } from "./routes/metaRoutes.js";
 import { intakeRoutes, shopifyWebhookRoutes } from "./routes/intakeRoutes.js";
 import { autoOrderRoutes } from "./routes/autoOrderRoutes.js";
 import { landingRoutes } from "./routes/landingRoutes.js";
+import { studioPublicRoutes } from "./modules/landing/publicRoutes.js";
+import { landingPageRoutes } from "./modules/landing/routes.js";
+import { metaAssetRoutes } from "./modules/landing/metaAssetRoutes.js";
+import { aiConfigRoutes } from "./modules/ai/routes.js";
 import { organizationContext, moduleGuard } from "./core/tenancy/middleware.js";
 import { accountOrganizationRoutes, organizationRoutes } from "./modules/organizations/routes.js";
 import { platformRoutes } from "./platform/routes.js";
@@ -55,7 +59,13 @@ app.use((req, res, next) => {
   next();
 });
 app.use(
-  helmet({ contentSecurityPolicy: config.production ? undefined : false }),
+  helmet({
+    // Landing page compositions are delivered by Cloudinary; the editor also
+    // previews images chosen for upload (blob:).
+    contentSecurityPolicy: config.production
+      ? { directives: { "img-src": ["'self'", "data:", "blob:", "https://res.cloudinary.com"] } }
+      : false,
+  }),
 );
 // Signed server-to-server requests need the original bytes. Only this exact
 // route precedes JSON parsing, browser-origin checks, and CRM authentication.
@@ -70,6 +80,9 @@ app.use("/api/webhooks/shopify", shopifyWebhookRoutes);
 // Public built-in landing pages (/lp/<key>/): customer-facing, no CRM
 // session, own CSP and checkout adapter onto the intake service.
 app.use(landingRoutes);
+// Landing pages created in the studio (/lp/<slug>/), their signed draft
+// preview and their public image files.
+app.use(studioPublicRoutes);
 app.use(cors({ origin: config.clientUrl, credentials: true }));
 app.use(express.json({ limit: "150kb" }), cookieParser());
 app.use(
@@ -108,6 +121,9 @@ app.use("/api/platform", platformRoutes);
 app.use("/api", organizationContext, moduleGuard);
 app.use("/api/org", organizationRoutes);
 app.use("/api/settings/meta/:business", metaRoutes);
+app.use("/api/landing-pages", landingPageRoutes);
+app.use("/api/ai-config", aiConfigRoutes);
+app.use("/api/meta-assets", metaAssetRoutes);
 app.use('/api/customers', customerRoutes);
 app.use("/api/workspace", workspaceRoutes);
 app.use("/api", securityRoutes);

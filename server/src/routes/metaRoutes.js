@@ -240,8 +240,11 @@ for (const [collection, schema] of [
     const item = itemId === "new" ? null : doc[collection].id(id.parse(itemId));
     assert(itemId === "new" || item, "Record not found.", 404);
     if (collection === "pages") {
-      // Built-in pages keep their stable key and published address.
-      if (item?.builtinKey) data.url = item.url;
+      // Built-in and studio pages keep their stable key and published address.
+      if (item?.builtinKey || item?.managedBy === "STUDIO") data.url = item.url;
+      // This screen assigns the brand's own profiles only (shared datasets are
+      // chosen in Landing Pages → Integrations).
+      data.profileWorkspaceId = undefined;
       assert(
         !data.profileId || doc.profiles.id(data.profileId),
         "Choose a profile belonging to this business.",

@@ -18,6 +18,8 @@ import { abexCapabilities } from "./services/delivery/deliveryProviderFactory.js
 import { migrateTracking } from "./services/trackingMigration.js";
 import { ensureLegacyOrganization } from "./core/tenancy/membership.js";
 import { ensurePlatformDefaults } from "./platform/models.js";
+import { Role } from "./core/tenancy/models.js";
+import { ensureLandingRegistry } from "./modules/landing/service.js";
 export async function bootstrap() {
   const email = (
     process.env.BOOTSTRAP_SUPER_ADMIN_EMAIL ||
@@ -144,7 +146,22 @@ export async function migrate() {
   // `npm run platform:migrate` for the controlled backfill.
   await ensurePlatformDefaults();
   await ensureLegacyOrganization();
+  // Landing page studio (additive, idempotent): the built-in page becomes a
+  // managed landing page, and members who could already manage landing
+  // pages keep that ability under the new view/publish permissions.
+  await ensureLandingRegistry();
+  await grantLandingPermissions();
   await grantBootstrapPlatformAdmin();
+}
+
+export async function grantLandingPermissions() {
+  const studio = ["landingPages.view", "landingPages.publish"];
+  await User.updateMany({ permissions: "landingPages.manage" }, { $addToSet: { permissions: { $each: studio } } });
+  await Role.updateMany({ permissions: "landingPages.manage" }, { $addToSet: { permissions: { $each: studio } } });
+  await Role.updateMany(
+    { $or: [{ owner: true }, { template: "admin" }] },
+    { $addToSet: { permissions: { $each: [...studio, "landingPages.manage", "ai.manage"] } } },
+  );
 }
 
 // Platform administration is never granted implicitly. An operator names

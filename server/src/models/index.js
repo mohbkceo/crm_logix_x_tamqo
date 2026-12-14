@@ -187,6 +187,22 @@ const acquisitionSchema = new Schema(
       rules: [{ _id: false, milestone: String, eventName: String, enabled: Boolean }],
     },
     telegramDestinationIds: [String],
+    // Published landing-page version the order came from (studio pages).
+    landingVersionId: Schema.Types.ObjectId,
+    landingVersionNumber: Number,
+    // ERP ad-set association of the page when the order arrived (never
+    // rewritten when the association changes later).
+    adAssociation: {
+      associationId: Schema.Types.ObjectId,
+      adAccountId: String,
+      campaignId: String,
+      campaignName: String,
+      adSetId: String,
+      adSetName: String,
+    },
+    // CONFIGURED_AD_SET | OTHER_AD_SET | UNASSOCIATED_AD |
+    // AD_CLICK_UNKNOWN_AD_SET | NO_AD_SIGNAL | UNKNOWN (no consent)
+    attributionMatch: String,
   },
   { _id: false },
 );

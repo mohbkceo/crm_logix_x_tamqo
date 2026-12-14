@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { withOrganization } from "../../core/tenancy/context.js";
+import { withOrganization, currentIsLegacy } from "../../core/tenancy/context.js";
 import { z } from "zod";
 import { Order, Wilaya } from "../../models/index.js";
 import { DeliveryAgency, DeliveryRate } from "../../models/delivery.js";
@@ -12,6 +12,8 @@ import { createOrder } from "../orderService.js";
 import { matchingFromIntake, MATCHING_RETENTION_MS } from "../meta/metaEvents.js";
 import { shopifyConfigured } from "../shopify/shopifySync.js";
 import { DEFAULT_CONVERSION_RULES } from "../../../../shared/confirmation.js";
+import { LandingAdAssociation, MetaAssetGrant } from "../../modules/landing/models.js";
+import { LEGACY_ORGANIZATION_ID } from "../../core/tenancy/legacy.js";
 
 // Server-to-server intake for connected landing pages. The landing page's own
 // server signs every request with the page secret issued by the ERP; the
@@ -38,7 +40,30 @@ export async function issueIntakeSecret(business, pageId) {
 export async function findPage(pageId) {
   const workspace = await MetaWorkspace.findOne({ "pages._id": pageId }).lean();
   const page = workspace?.pages.find((p) => String(p._id) === String(pageId));
-  return page ? { workspace, page } : null;
+  return page ? withTrackingWorkspace({ workspace, page }) : null;
+}
+
+// The Meta workspace whose tracking profile (dataset) the page uses: its own
+// brand's workspace, or another brand's workspace whose dataset is explicitly
+// shared with the page's brand (MetaAssetGrant DATASET), in the same
+// organization. A revoked grant leaves the page without tracking; it never
+// falls back to another dataset.
+export async function withTrackingWorkspace(found) {
+  const { workspace, page } = found;
+  if (!page.profileWorkspaceId || page.profileWorkspaceId === workspace._id) return { ...found, trackingWorkspace: workspace };
+  const other = await MetaWorkspace.findById(page.profileWorkspaceId).lean();
+  // Unstamped (pre-platform) records belong to the legacy organization.
+  const owner = (w) => String(w.organizationId ?? LEGACY_ORGANIZATION_ID);
+  const sameOrganization = other && owner(other) === owner(workspace);
+  const profile = sameOrganization && other.profiles?.find((p) => String(p._id) === String(page.profileId));
+  const granted = profile && await MetaAssetGrant.exists({
+    kind: "DATASET",
+    profileId: profile._id,
+    active: true,
+    authorizedBrandCodes: workspaceBrand(workspace),
+    ...(workspace.organizationId ? { organizationId: workspace.organizationId } : {}),
+  });
+  return { ...found, trackingWorkspace: granted ? other : null };
 }
 
 const denied = () => new AppError("Integration authentication failed.", 401, "INTAKE_UNAUTHORIZED");
@@ -65,8 +90,10 @@ export async function authenticateIntake(req) {
   return found;
 }
 
-export function trackingProfile(workspace, page) {
-  const profile = workspace.profiles.find((p) => String(p._id) === String(page.profileId));
+// trackingWorkspace: omitted = the page's own workspace; null = the shared
+// dataset is no longer authorized (no tracking).
+export function trackingProfile(workspace, page, trackingWorkspace = workspace) {
+  const profile = trackingWorkspace?.profiles?.find((p) => String(p._id) === String(page.profileId));
   return profile && !profile.disabled ? profile : null;
 }
 
@@ -75,17 +102,17 @@ export function trackingProfile(workspace, page) {
 // profile switch never moves an open checkout to another dataset. It is used
 // only while that profile still exists, is enabled and still points to the
 // same dataset; otherwise the page's current profile applies.
-export function orderTrackingProfile(workspace, page, pinned) {
+export function orderTrackingProfile(workspace, page, pinned, trackingWorkspace = workspace) {
   if (pinned) {
-    const profile = workspace.profiles.find((p) => String(p._id) === String(pinned.profileId));
+    const profile = trackingWorkspace?.profiles?.find((p) => String(p._id) === String(pinned.profileId));
     if (profile && !profile.disabled && String(profile.pixelId) === String(pinned.datasetId)) return profile;
   }
-  return trackingProfile(workspace, page);
+  return trackingProfile(workspace, page, trackingWorkspace);
 }
 
 // Public configuration for the page server: only what a browser may see.
-export function publicIntakeConfig({ workspace, page }) {
-  const profile = trackingProfile(workspace, page);
+export function publicIntakeConfig({ workspace, page, trackingWorkspace }) {
+  const profile = trackingProfile(workspace, page, trackingWorkspace);
   return {
     page: { id: String(page._id), name: page.name, url: page.url, landingVersion: page.landingVersion || null },
     pixel: page.enabled && profile?.browserEnabled && /^\d+$/.test(profile.pixelId || "")
@@ -103,11 +130,12 @@ export const intakeBody = z.object({
     phone: z.string().trim().min(6).max(30),
     shop: z.string().trim().max(100).optional().default(""),
   }),
+  // Optional when no ordered item is shipped (digital, services, plans).
   shipping: z.object({
     wilayaCode: z.string().trim().regex(/^\d{1,2}$/),
     commune: z.string().trim().min(1).max(150),
-    method: z.enum(["home", "desk"]),
-  }),
+    method: z.enum(["home", "desk"]).optional().default("home"),
+  }).optional(),
   notes: z.string().trim().max(500).optional().default(""),
   expected: z.object({ items: z.number().finite().min(0).optional() }).optional(),
   consent: z.boolean().optional().default(false),
@@ -120,6 +148,19 @@ export const intakeBody = z.object({
   client: z.object({ ip: short(45), userAgent: short(500) }).optional().default({}),
   landingVersion: short(50),
 });
+// Published version of a studio page, set by the ERP's own page router
+// (never by the browser).
+const versionOption = z.object({ id: z.string().regex(/^[a-f\d]{24}$/), number: z.number().int().min(1) }).optional();
+
+// Delivery agency whose rates apply to a brand's landing-page orders.
+export async function deliveryAgencyFor(business) {
+  return currentIsLegacy()
+    ? DeliveryAgency.findOne({ code: "ABEX" }).lean()
+    : DeliveryAgency.findOne({ active: true, businesses: business }).sort({ createdAt: 1 }).lean();
+}
+// Whether an item needs a delivery address and a courier.
+export const itemShips = (business, catalog) =>
+  currentIsLegacy() ? business === "LOGIX" : Boolean(catalog?.fulfillment?.requiresShipping);
 
 const fieldError = (errors) => Object.assign(new AppError("Invalid order request.", 422, "INTAKE_INVALID"), { errors });
 
@@ -133,7 +174,8 @@ export function createIntakeOrder(found, rawBody, idempotencyKey, options) {
   );
 }
 
-async function createIntakeOrderInOrganization({ workspace, page }, rawBody, idempotencyKey, { pinned } = {}) {
+async function createIntakeOrderInOrganization({ workspace, page, trackingWorkspace }, rawBody, idempotencyKey, { pinned, version } = {}) {
+  versionOption.parse(version);
   assert(/^[a-f\d-]{36}$/i.test(idempotencyKey || ""), "Idempotency-Key must be a UUID.", 400);
   let body;
   try {
@@ -169,8 +211,6 @@ async function createIntakeOrderInOrganization({ workspace, page }, rawBody, ide
   } catch {
     throw fieldError({ phone: "phone" });
   }
-  const wilaya = await Wilaya.findOne({ agencyId: body.shipping.wilayaCode.padStart(2, "0"), active: true }).lean();
-  if (!wilaya) throw fieldError({ wilaya: "wilaya" });
   const items = [];
   for (const line of body.items) {
     const mapping = page.products.find((p) => p.key === line.key);
@@ -184,17 +224,27 @@ async function createIntakeOrderInOrganization({ workspace, page }, rawBody, ide
   if (body.expected?.items !== undefined && Math.round(body.expected.items * 100) !== Math.round(itemsTotal * 100))
     throw Object.assign(new AppError("The price changed. Reload the offer.", 409, "INTAKE_PRICE"), { quote: { items: itemsTotal } });
 
-  const deliveryType = body.shipping.method === "home" ? "HOME" : "STOP_DESK";
-  const agency = await DeliveryAgency.findOne({ code: "ABEX" }).lean();
+  // Shipped items need an address, a delivery method and a fee. The legacy
+  // workspace records a location on every order (no fee for plans).
+  const ships = items.some((i) => itemShips(business, i.catalog));
+  const needsLocation = ships || currentIsLegacy();
+  let wilaya = null;
+  if (needsLocation) {
+    if (!body.shipping) throw fieldError({ wilaya: "wilaya", commune: "commune" });
+    wilaya = await Wilaya.findOne({ agencyId: body.shipping.wilayaCode.padStart(2, "0"), active: true }).lean();
+    if (!wilaya) throw fieldError({ wilaya: "wilaya" });
+  }
+  const deliveryType = ships && body.shipping.method === "desk" ? "STOP_DESK" : "HOME";
+  const agency = ships ? await deliveryAgencyFor(business) : null;
   const rate = agency && await DeliveryRate.findOne({ agencyId: agency._id, wilayaId: wilaya._id, active: true }).lean();
-  const deliveryKnown = Boolean(rate);
-  const address = [body.shipping.commune, wilaya.name].join(", ");
+  const deliveryKnown = !ships || Boolean(rate);
+  const address = wilaya ? [body.shipping.commune, wilaya.name].join(", ") : "";
   const note = [
     body.customer.shop && `Shop: ${body.customer.shop}`,
     body.notes,
     !deliveryKnown && "Delivery fee to confirm with the customer.",
   ].filter(Boolean).join("\n");
-  const profile = orderTrackingProfile(workspace, page, pinned);
+  const profile = orderTrackingProfile(workspace, page, pinned, trackingWorkspace);
   const matching = matchingFromIntake({
     consent: body.consent, phone, name: body.customer.name, client: body.client,
     fbp: body.attribution.fbp, fbc: body.attribution.fbc,
@@ -202,6 +252,10 @@ async function createIntakeOrderInOrganization({ workspace, page }, rawBody, ide
   const attribution = body.consent
     ? Object.fromEntries(Object.entries(body.attribution).filter(([k, v]) => v && !["fbp", "fbc"].includes(k)))
     : {};
+  // Administrative ad-set association at the time of the order, kept apart
+  // from the ad set that actually brought the visitor (URL parameters).
+  const association = await LandingAdAssociation.findOne({ landingPageId: page._id, active: true }).lean();
+  const attributionMatch = attributionMatchFor(body, association);
   const variantIds = items.map((i) => i.mapping.shopifyVariantId || "");
   const shopifyStatus = !page.shopifyEnabled || !shopifyConfigured()
     ? "NOT_CONFIGURED"
@@ -209,15 +263,15 @@ async function createIntakeOrderInOrganization({ workspace, page }, rawBody, ide
   const actor = { name: `Landing page · ${page.name}`.slice(0, 120) };
   const input = {
     customer: { name: body.customer.name, phoneA: phone },
-    location: { wilayaId: String(wilaya._id), commune: body.shipping.commune, address },
+    ...(wilaya ? { location: { wilayaId: String(wilaya._id), commune: body.shipping.commune, address } } : {}),
     note,
     ...(page.sourceId ? { sourceId: String(page.sourceId) } : {}),
     items: items.map((i) => ({
       business, catalogItemId: String(i.mapping.catalogItemId), unitPrice: i.unitPrice, quantity: i.quantity,
       specifications: i.mapping.label || i.mapping.key,
     })),
-    delivery: { type: deliveryType, exchange: false },
-    ...(deliveryKnown ? {} : { deliveryCharged: 0 }),
+    ...(wilaya ? { delivery: { type: deliveryType, exchange: false } } : {}),
+    ...(ships && deliveryKnown ? {} : { deliveryCharged: 0 }),
     payment: { method: "COD", amountPaidOnline: 0 },
   };
   const intake = {
@@ -226,7 +280,8 @@ async function createIntakeOrderInOrganization({ workspace, page }, rawBody, ide
       business,
       landingPageId: page._id,
       landingPageName: page.name,
-      landingVersion: body.landingVersion || page.landingVersion,
+      landingVersion: version ? `v${version.number}` : body.landingVersion || page.landingVersion,
+      ...(version ? { landingVersionId: version.id, landingVersionNumber: version.number } : {}),
       intakeKey,
       intakeFingerprint: fingerprint,
       receivedAt: new Date(),
@@ -239,6 +294,13 @@ async function createIntakeOrderInOrganization({ workspace, page }, rawBody, ide
         ? { profileId: profile._id, profileName: profile.name, datasetId: profile.pixelId, rules: page.rules?.length ? page.rules : DEFAULT_CONVERSION_RULES }
         : undefined,
       telegramDestinationIds: page.telegramDestinationIds || [],
+      adAssociation: association
+        ? {
+            associationId: association._id, adAccountId: association.adAccountId, campaignId: association.campaignId,
+            campaignName: association.campaignName, adSetId: association.adSetId, adSetName: association.adSetName,
+          }
+        : undefined,
+      attributionMatch,
     },
     shopify: { status: shopifyStatus, attempts: 0, nextAttemptAt: new Date(), variantIds },
   };
@@ -253,10 +315,23 @@ async function createIntakeOrderInOrganization({ workspace, page }, rawBody, ide
     throw error;
   }
   await MetaWorkspace.updateOne(
-    { _id: business, "pages._id": page._id },
+    { _id: workspace._id, "pages._id": page._id },
     { $set: { "pages.$.health.lastOrderAt": new Date() } },
   ).catch(() => {});
   return { order: order.toObject(), created: true };
+}
+
+// How the visitor's actual ad click relates to the page's configured ad set.
+// Only consented attribution is available; without it the source is unknown.
+export function attributionMatchFor(body, association) {
+  if (!body.consent) return "UNKNOWN";
+  const a = body.attribution || {};
+  if (a.adset_id) {
+    if (!association) return "UNASSOCIATED_AD";
+    return a.adset_id === association.adSetId ? "CONFIGURED_AD_SET" : "OTHER_AD_SET";
+  }
+  if (a.fbclid) return "AD_CLICK_UNKNOWN_AD_SET";
+  return "NO_AD_SIGNAL";
 }
 
 export const intakeReceipt = ({ order, created }) => ({

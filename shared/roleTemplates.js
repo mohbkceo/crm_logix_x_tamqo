@@ -128,7 +128,7 @@ export const ROLE_TEMPLATES = Object.freeze([
     description: "Sales channels, landing pages, tracking and campaign results.",
     permissions: pick(
       all("meta"),
-      P.landingPages.manage,
+      all("landingPages"),
       P.autoOrders.view,
       P.analytics.viewBusiness,
       P.integrations.view,

@@ -61,7 +61,8 @@ export const MODULES = Object.freeze([
     key: "marketing",
     label: "Marketing & tracking",
     description: "Meta Pixel, Conversions API, landing pages and campaign insights.",
-    api: ["/api/settings/meta"],
+    api: ["/api/settings/meta", "/api/landing-pages", "/api/ai-config", "/api/meta-assets"],
+    pages: ["/marketing", "/settings/ai"],
   },
   {
     key: "partnerships",
