@@ -17,7 +17,7 @@ const schema = new Schema(
     // Last characters only, to recognize the key ("…a1B2").
     keyHint: String,
     keyUpdatedAt: Date,
-    model: { type: String, default: "gpt-image-1", match: /^[a-z0-9.-]{3,60}$/ },
+    model: { type: String, default: "gpt-image-2.6-sunburst", match: /^[a-z0-9.-]{3,60}$/ },
     quality: { type: String, enum: ["low", "medium", "high"], default: "medium" },
     // Optional monthly ceiling in USD (estimated + recorded generation cost).
     monthlyLimitUsd: { type: Number, min: 0, default: null },

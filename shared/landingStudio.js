@@ -137,7 +137,10 @@ export const RESERVED_SLUGS = Object.freeze(["nfc-plaques", "api", "assets", "st
 
 // GPT Image models the studio knows how to estimate. The account's own model
 // list (Settings → AI Configuration → Test connection) decides availability.
+// Default model of a new brand configuration.
+export const DEFAULT_IMAGE_MODEL = "gpt-image-2.6-sunburst";
 export const IMAGE_MODELS = Object.freeze({
+  "gpt-image-2.6-sunburst": { label: "GPT Image 2.6 Sunburst" },
   "gpt-image-1": { label: "GPT Image 1" },
   "gpt-image-1.5": { label: "GPT Image 1.5" },
   "gpt-image-1-mini": { label: "GPT Image 1 mini" },

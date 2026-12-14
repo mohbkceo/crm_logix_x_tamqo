@@ -8,6 +8,7 @@
 //
 // USD per 1M tokens: text input, image input, image output.
 export const RATES = Object.freeze({
+  "gpt-image-2.6-sunburst": { text: 5, image: 8, output: 30 },
   "gpt-image-1": { text: 5, image: 10, output: 40 },
   "gpt-image-1.5": { text: 5, image: 8, output: 32 },
   "gpt-image-1-mini": { text: 2, image: 2.5, output: 8 },

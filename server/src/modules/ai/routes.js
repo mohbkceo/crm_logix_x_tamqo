@@ -10,7 +10,7 @@ import { P, can, organizationBrands, hasBusinessAccess, requireBusinesses } from
 import { encryptCredentials, decryptCredentials } from "../../services/delivery/credentials.js";
 import { audit } from "../../models/security.js";
 import { AppError, assert } from "../../errors.js";
-import { DEVICES, IMAGE_MODELS, IMAGE_QUALITIES } from "../../../../shared/landingStudio.js";
+import { DEFAULT_IMAGE_MODEL, DEVICES, IMAGE_MODELS, IMAGE_QUALITIES } from "../../../../shared/landingStudio.js";
 
 // Settings → AI Configuration. One configuration per brand; the API key is
 // write-only: responses carry only whether a key exists and its last four
@@ -37,7 +37,7 @@ function view(brand, config, spend) {
     configured: Boolean(config?.hasKey),
     keyHint: config?.hasKey ? config.keyHint : null,
     keyUpdatedAt: config?.keyUpdatedAt || null,
-    model: config?.model || "gpt-image-1",
+    model: config?.model || DEFAULT_IMAGE_MODEL,
     quality: config?.quality || "medium",
     monthlyLimitUsd: config?.monthlyLimitUsd ?? null,
     enabled: config ? config.enabled !== false : true,
@@ -45,7 +45,7 @@ function view(brand, config, spend) {
     revision: config?.__v ?? -1,
     usage: spend,
     estimates: Object.fromEntries(
-      IMAGE_QUALITIES.map((q) => [q, estimateCost({ model: config?.model || "gpt-image-1", quality: q, size: DEVICES.MOBILE.size })]),
+      IMAGE_QUALITIES.map((q) => [q, estimateCost({ model: config?.model || DEFAULT_IMAGE_MODEL, quality: q, size: DEVICES.MOBILE.size })]),
     ),
   };
 }

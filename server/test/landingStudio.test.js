@@ -65,7 +65,7 @@ function fakeOpenAI(t, { fail } = {}) {
     if (u.hostname === "api.openai.com" && u.pathname === "/v1/models") {
       const key = options.headers.Authorization.replace("Bearer ", "");
       if (!key.startsWith("sk-")) return Response.json({ error: { message: "bad" } }, { status: 401 });
-      return Response.json({ data: [{ id: "gpt-image-1" }, { id: "gpt-4o" }, { id: "gpt-image-1-mini" }] });
+      return Response.json({ data: [{ id: "gpt-image-1" }, { id: "gpt-4o" }, { id: "gpt-image-2.6-sunburst" }, { id: "gpt-image-1-mini" }] });
     }
     if (u.hostname === "127.0.0.1" || u.hostname === "localhost") return realFetch(url, options);
     throw new Error(`Unexpected network call to ${u.hostname}`);
@@ -117,7 +117,7 @@ test("AI configuration is per brand, verified before saving, and never returned"
   const saved = ok(await admin.put("/api/ai-config/LOGIX").send({ revision: -1, apiKey: LOGIX_KEY, model: "gpt-image-1", quality: "medium" }));
   assert.equal(saved.configured, true);
   assert.equal(saved.keyHint, "…aaaa");
-  assert.deepEqual(saved.health.models, ["gpt-image-1", "gpt-image-1-mini"]);
+  assert.deepEqual(saved.health.models, ["gpt-image-1", "gpt-image-1-mini", "gpt-image-2.6-sunburst"]);
   const list = ok(await admin.get("/api/ai-config"));
   const text = JSON.stringify(list);
   assert.ok(!text.includes(LOGIX_KEY) && !text.includes("credential"));
@@ -342,6 +342,8 @@ test("a Tamqo lead page uses Tamqo's key and a no-delivery checkout", async (t) 
   await drain();
   assert.equal(calls.length, 14);
   assert.ok(calls.every((c) => c.key === TAMQO_KEY));
+  // A new brand configuration generates with GPT Image 2.6 Sunburst.
+  assert.ok(calls.every((c) => c.model === "gpt-image-2.6-sunburst"));
   await approveAll(tamqoPage._id);
   ok(await admin.post(`/api/landing-pages/${tamqoPage._id}/publish`));
   const cfg = (await supertest(app).get(`/lp/${tamqoPage.slug}/api/config`).expect(200)).body;

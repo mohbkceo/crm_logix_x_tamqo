@@ -20,7 +20,8 @@ be edited from the studio (they are the same records as before).
 ## User journey
 
 1. **Settings → AI Configuration**: enter the brand's OpenAI API key (verified
-   with OpenAI before saving, then encrypted), model, default quality and an
+   with OpenAI before saving, then encrypted), model (default
+   `gpt-image-2.6-sunburst`), default quality and an
    optional monthly limit. *Test connection* lists the account's GPT Image
    models and costs nothing.
 2. **Create landing page**: brand, name, products, goal (product order or lead
