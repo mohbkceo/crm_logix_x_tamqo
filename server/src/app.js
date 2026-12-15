@@ -34,6 +34,9 @@ import { intakeRoutes, shopifyWebhookRoutes } from "./routes/intakeRoutes.js";
 import { autoOrderRoutes } from "./routes/autoOrderRoutes.js";
 import { landingRoutes } from "./routes/landingRoutes.js";
 import { studioPublicRoutes } from "./modules/landing/publicRoutes.js";
+import { customerTrackingPublicRoutes } from "./modules/customerTracking/publicRoutes.js";
+import { customerTrackingRoutes } from "./modules/customerTracking/routes.js";
+import { advertisementRoutes } from "./modules/advertisements/routes.js";
 import { landingPageRoutes } from "./modules/landing/routes.js";
 import { metaAssetRoutes } from "./modules/landing/metaAssetRoutes.js";
 import { aiConfigRoutes } from "./modules/ai/routes.js";
@@ -83,6 +86,8 @@ app.use(landingRoutes);
 // Landing pages created in the studio (/lp/<slug>/), their signed draft
 // preview and their public image files.
 app.use(studioPublicRoutes);
+// Customer order tracking (/t/<token>): private links, read-only, own CSP.
+app.use(customerTrackingPublicRoutes);
 app.use(cors({ origin: config.clientUrl, credentials: true }));
 app.use(express.json({ limit: "150kb" }), cookieParser());
 app.use(
@@ -122,6 +127,8 @@ app.use("/api", organizationContext, moduleGuard);
 app.use("/api/org", organizationRoutes);
 app.use("/api/settings/meta/:business", metaRoutes);
 app.use("/api/landing-pages", landingPageRoutes);
+app.use("/api/advertisements", advertisementRoutes);
+app.use("/api/customer-tracking", customerTrackingRoutes);
 app.use("/api/ai-config", aiConfigRoutes);
 app.use("/api/meta-assets", metaAssetRoutes);
 app.use('/api/customers', customerRoutes);

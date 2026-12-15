@@ -3,6 +3,10 @@ export const BUSINESSES = ['LOGIX', 'TAMQO'];
 const groups = {
   meta: ['view','manage','rules','events'],
   landingPages: ['view','manage','publish'],
+  // Promotional images on customer tracking pages.
+  advertisements: ['view','manage','publish'],
+  // Look, wording and support contacts of the public order tracking pages.
+  trackingPages: ['manage'],
   // Brand AI credentials (OpenAI keys) and generation limits.
   ai: ['manage'],
   autoOrders: ['view','assign','outcome','confirm'],

@@ -88,6 +88,11 @@ const LandingEditor = screen(() => import("../../modules/landing/LandingEditor")
 const AiConfiguration = screen(() => import("../../modules/landing/AiConfiguration"), "AiConfiguration");
 const MetaAssets = screen(() => import("../../modules/landing/MetaAssets"), "MetaAssets");
 
+const advertisements = () => import("../../modules/advertisements/Advertisements");
+const Advertisements = screen(advertisements, "Advertisements");
+const AdvertisementEditor = screen(advertisements, "AdvertisementEditor");
+const TrackingPages = screen(() => import("../../modules/customerTracking/TrackingPages"), "TrackingPages");
+
 function Unavailable() {
   return (
     <div className="panel">
@@ -376,6 +381,9 @@ export function WorkspaceRoutes({ user, business, compact, onDensityChange }) {
       <Route path="/marketing/landing-pages/:id" element={page("/marketing/landing-pages", <LandingEditor key={location.pathname} />)} />
       <Route path="/marketing/performance" element={page("/marketing/performance", <LandingPerformance key={business} />)} />
       <Route path="/marketing/ad-accounts" element={page("/marketing/ad-accounts", <MetaAssets />)} />
+      <Route path="/marketing/advertisements" element={page("/marketing/advertisements", <Advertisements key={business} />)} />
+      <Route path="/marketing/advertisements/:id" element={page("/marketing/advertisements", <AdvertisementEditor key={location.pathname} />)} />
+      <Route path="/settings/tracking-pages" element={page("/settings/tracking-pages", <TrackingPages />)} />
       <Route path="/settings/ai" element={page("/settings/ai", <AiConfiguration />)} />
       <Route path="/account/profile" element={<Profile />} />
       <Route

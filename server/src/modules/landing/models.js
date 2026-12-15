@@ -135,7 +135,7 @@ export const LandingAsset = scopedModel(
     {
       landingPageId: Schema.Types.ObjectId,
       brandCode: String,
-      purpose: { type: String, enum: ["INPUT", "GENERATED", "UPLOAD", "BRAND"], required: true },
+      purpose: { type: String, enum: ["INPUT", "GENERATED", "UPLOAD", "BRAND", "ADVERTISEMENT", "TRACKING_PAGE"], required: true },
       driver: { type: String, enum: ["LOCAL", "CLOUDINARY"], required: true },
       visibility: { type: String, enum: ["PUBLIC", "PRIVATE"], default: "PRIVATE" },
       key: { type: String, required: true },

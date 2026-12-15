@@ -13,6 +13,7 @@ import {
   Globe,
   Hourglass,
   MapPin,
+  MapPinned,
   MessageCircle,
   Phone,
   PhoneCall,
@@ -30,6 +31,7 @@ import {
 } from "lucide-react";
 import { api, date, human, money, params, useApi, useDebounced } from "../api";
 import { ErrorBox, Loading, Modal, Pagination } from "../components";
+import { TrackingLinkDialog } from "../modules/customerTracking/TrackingLink";
 import { P, can, useUser } from "../access";
 import {
   CONFIRMATION_LABELS,
@@ -668,6 +670,7 @@ const Row = ({ label, children }) => (
 function AutoOrderDetails({ id, permissions, employees, onClose, onChanged, onChoose }) {
   const detail = useApi(`/auto-orders/${id}`);
   const [error, setError] = useState("");
+  const [sharing, setSharing] = useState(false);
   const order = detail.data;
   async function assign(assigneeId) {
     setError("");
@@ -707,11 +710,13 @@ function AutoOrderDetails({ id, permissions, employees, onClose, onChanged, onCh
               <span className="ao-spacer" />
               <a className="ao-ghost" href={`tel:${order.customer.phoneA}`}><Phone size={14} aria-hidden="true" /> Call</a>
               <a className="ao-ghost" href={waLink(order.customer.normalizedPhone)} target="_blank" rel="noreferrer"><MessageCircle size={14} aria-hidden="true" /> WhatsApp</a>
+              <button type="button" className="ao-ghost" onClick={() => setSharing(true)}><MapPinned size={14} aria-hidden="true" /> Tracking link</button>
               {!order.confirmationHold && order.status !== "CANCELLED" && (
                 <Link className="ao-outline" to={`/commercial/orders/${order._id}`}><ExternalLink size={14} aria-hidden="true" /> Operational order</Link>
               )}
             </div>
             <ErrorBox error={error} />
+            {sharing && <TrackingLinkDialog orderId={order._id} onClose={() => setSharing(false)} />}
             <div className="ao-details-grid">
               <Section title="Customer">
                 <Row label="Name">{order.customer.name}</Row>

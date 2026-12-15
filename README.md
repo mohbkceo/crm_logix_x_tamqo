@@ -191,6 +191,8 @@ Tamqo and Logix each have their own expense manager, configurable categories, se
 
 ## Meta and landing pages
 
+Customers follow their order on a private illustrated page and can see promotional images there; see [customer tracking and advertisements](docs/customer-tracking.md).
+
 Landing pages of every brand are created, generated with GPT Image (each brand uses its own OpenAI key), published and measured in **Marketing → Landing pages**; see the [landing page studio guide](docs/landing-studio.md). Use **Settings → Integrations → Meta Tracking** to manage tracking profiles, the built-in landing page and page assignments. The LogiX NFC landing page lives in `landing-pages/nfc-plaques/`, is built by `npm run build` (or `npm run build:landing`) and is served by the ERP at `/lp/nfc-plaques/`. The [setup guide](docs/meta-landing-pages.md) covers the page, supported events, Conversions API versus Marketing API health and permissions.
 
 ## ABEX TMS integration

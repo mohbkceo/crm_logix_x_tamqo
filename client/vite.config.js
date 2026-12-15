@@ -9,6 +9,9 @@ export default defineConfig({
     proxy: {
       "/api": `http://127.0.0.1:${process.env.PORT || 4000}`,
       // Built-in public landing pages are served by the API.
+      // Customer tracking pages and their files (not the workspace's own
+      // /tracking and /team routes).
+      "^/t(-static|-preview)?/": `http://127.0.0.1:${process.env.PORT || 4000}`,
       "/lp": `http://127.0.0.1:${process.env.PORT || 4000}`,
     },
   },

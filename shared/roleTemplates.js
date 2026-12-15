@@ -129,6 +129,8 @@ export const ROLE_TEMPLATES = Object.freeze([
     permissions: pick(
       all("meta"),
       all("landingPages"),
+      all("advertisements"),
+      P.trackingPages.manage,
       P.autoOrders.view,
       P.analytics.viewBusiness,
       P.integrations.view,

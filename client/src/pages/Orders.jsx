@@ -15,6 +15,7 @@ import {
   ArrowLeft,
   Package,
   MapPin,
+  MapPinned,
   User,
   Truck,
   CreditCard,
@@ -55,6 +56,7 @@ import {
   useColumnPreferences,
   useToast,
 } from "../components";
+import { TrackingLinkDialog } from "../modules/customerTracking/TrackingLink";
 import { P, Can, useUser, can, hasBusinessAccess } from "../access";
 import { MediaGallery } from "../MediaGallery";
 import { useBusiness } from "../app/providers/BusinessContext";
@@ -612,6 +614,7 @@ export function OrderDetails() {
     <>
       <ActionMenu
         items={[
+          live && { label: "Customer tracking link", icon: MapPinned, onClick: () => setDialog("trackingLink") },
           mayReport && { label: "Report an issue", icon: AlertCircle, to: `/operations/order/${id}?panel=report` },
           canRefund && {
             label: "Refund",
@@ -701,6 +704,7 @@ export function OrderDetails() {
           setSearch(next, { state: location.state });
         }}>{label}</button>)}
       </div>
+      {dialog === "trackingLink" && <TrackingLinkDialog orderId={id} onClose={() => setDialog("")} />}
       {errorInfo?.action ? (
         <ShippingError info={errorInfo} />
       ) : (

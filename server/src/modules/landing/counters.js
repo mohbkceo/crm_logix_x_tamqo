@@ -9,10 +9,15 @@ const BOT = /bot|crawl|spider|slurp|facebookexternalhit|facebookcatalog|whatsapp
 export const dayKey = (date = new Date()) =>
   new Date(date.getTime() + 3600000).toISOString().slice(0, 10); // Africa/Algiers (UTC+01:00)
 
+// Crawlers, link previews and prefetches are not people.
+export function isAutomatedRequest(req) {
+  const agent = String(req?.get?.("user-agent") || "");
+  return !agent || BOT.test(agent) || req?.get?.("purpose") === "prefetch" || Boolean(req?.get?.("sec-purpose")?.includes("prefetch"));
+}
+
 export function countLandingEvent(organizationId, landingPageId, field, req) {
   if (!["visits", "checkoutStarts"].includes(field)) return;
-  const agent = String(req?.get?.("user-agent") || "");
-  if (!agent || BOT.test(agent) || req?.get?.("purpose") === "prefetch" || req?.get?.("sec-purpose")?.includes("prefetch")) return;
+  if (isAutomatedRequest(req)) return;
   withOrganization(organizationId, () =>
     LandingVisitDaily.updateOne(
       { landingPageId, day: dayKey() },

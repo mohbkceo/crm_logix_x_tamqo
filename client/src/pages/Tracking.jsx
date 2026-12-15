@@ -29,6 +29,7 @@ import {
   Pagination,
   PageHeader,
 } from "../components";
+import { TrackingLinkDialog } from "../modules/customerTracking/TrackingLink";
 import {
   STAGE_LABELS,
   SEVERITIES,
@@ -1229,6 +1230,11 @@ export function Tracking({ context = "ALL", department, work, orderId, initialPa
                           <span className="tracking-more-reference">
                             {o.orderNumber}
                           </span>
+                          {!o.deleted && (
+                            <button onClick={() => open("customerLink", o)}>
+                              رابط تتبع الزبون
+                            </button>
+                          )}
                           <ContactLink contact={o.creatorContact}>
                             التواصل مع مُنشئ الطلب
                           </ContactLink>
@@ -1349,7 +1355,10 @@ export function Tracking({ context = "ALL", department, work, orderId, initialPa
           onClose={() => setModal(null)}
         />
       )}
-      {modal && modal.kind !== "image" && (
+      {modal?.kind === "customerLink" && (
+        <TrackingLinkDialog orderId={modal.order._id} onClose={() => setModal(null)} />
+      )}
+      {modal && !["image", "customerLink"].includes(modal.kind) && (
         <Modal
           title={`${modal.kind === "report" ? "إبلاغ عن مشكلة" : modal.kind === "issues" ? "البلاغات" : modal.kind === "assign" ? "التعيين" : "سجل تدقيق التتبع"} · ${modal.order.orderNumber}`}
           onClose={() => !busy && setModal(null)}

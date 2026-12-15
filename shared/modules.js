@@ -13,6 +13,7 @@ export const MODULES = Object.freeze([
   { key: "catalog", label: "Catalog", core: true, description: "Products, services and subscription plans.", pages: ["/catalog"] },
   { key: "orders", label: "Orders", core: true, description: "Order entry, editing, cancellation and refunds.", pages: ["/commercial/orders"] },
   { key: "finance", label: "Finance", core: true, description: "Payments, expenses, collections and profitability.", pages: ["/finance"] },
+  { key: "customerTracking", label: "Customer order tracking", core: true, description: "Public tracking page customers open from a private link.", api: ["/api/customer-tracking"], pages: ["/settings/tracking-pages"] },
   { key: "activity", label: "Activity & audit", core: true, description: "Activity feed and audit history.", pages: ["/workspace/activity"] },
 
   // Optional modules.
@@ -60,8 +61,8 @@ export const MODULES = Object.freeze([
   {
     key: "marketing",
     label: "Marketing & tracking",
-    description: "Meta Pixel, Conversions API, landing pages and campaign insights.",
-    api: ["/api/settings/meta", "/api/landing-pages", "/api/ai-config", "/api/meta-assets"],
+    description: "Meta Pixel, Conversions API, landing pages, advertisements and campaign insights.",
+    api: ["/api/advertisements", "/api/settings/meta", "/api/landing-pages", "/api/ai-config", "/api/meta-assets"],
     pages: ["/marketing", "/settings/ai"],
   },
   {

@@ -19,6 +19,7 @@ import { migrateTracking } from "./services/trackingMigration.js";
 import { ensureLegacyOrganization } from "./core/tenancy/membership.js";
 import { ensurePlatformDefaults } from "./platform/models.js";
 import { Role } from "./core/tenancy/models.js";
+import { P } from "../../shared/permissions.js";
 import { ensureLandingRegistry } from "./modules/landing/service.js";
 export async function bootstrap() {
   const email = (
@@ -151,6 +152,7 @@ export async function migrate() {
   // pages keep that ability under the new view/publish permissions.
   await ensureLandingRegistry();
   await grantLandingPermissions();
+  await grantTrackingPagePermissions();
   await grantBootstrapPlatformAdmin();
 }
 
@@ -161,6 +163,16 @@ export async function grantLandingPermissions() {
   await Role.updateMany(
     { $or: [{ owner: true }, { template: "admin" }] },
     { $addToSet: { permissions: { $each: [...studio, "landingPages.manage", "ai.manage"] } } },
+  );
+}
+
+// Owners and administrators hold every organization permission, so stored
+// roles receive the ones added with customer tracking pages. Other roles and
+// the legacy employees are granted them explicitly by an administrator.
+export async function grantTrackingPagePermissions() {
+  await Role.updateMany(
+    { $or: [{ owner: true }, { template: "admin" }] },
+    { $addToSet: { permissions: { $each: [...Object.values(P.advertisements), P.trackingPages.manage] } } },
   );
 }
 

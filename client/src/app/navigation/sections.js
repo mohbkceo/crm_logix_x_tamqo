@@ -13,10 +13,12 @@ import {
   Gauge,
   Handshake,
   House,
+  Images,
   KanbanSquare,
   Layers,
   LayoutTemplate,
   ChartLine,
+  MapPinned,
   Megaphone,
   Sparkles,
   ListChecks,
@@ -55,6 +57,7 @@ export const landingRead = [
   P.landingPages.publish,
   P.meta.manage,
 ];
+export const advertisementRead = Object.values(P.advertisements);
 export const trackingSettings = [
   P["tracking.settings"].manage,
   P["tracking.issueTypes"].manage,
@@ -133,6 +136,9 @@ export const sections = [
       }),
       entry("/marketing/performance", "Page performance", ChartLine, landingRead, {
         module: "marketing", keywords: "landing conversion roas spend ad set",
+      }),
+      entry("/marketing/advertisements", "Advertisements", Images, advertisementRead, {
+        module: "marketing", keywords: "promotion banner ad image tracking page sponsor",
       }),
       entry("/marketing/ad-accounts", "Ad accounts", Megaphone, [P.meta.manage], {
         module: "marketing", keywords: "meta facebook ad account dataset pixel agency share",
@@ -268,6 +274,10 @@ export const sections = [
       ], {
         description: "Company profile, currency, brands and locations.",
         keywords: "company brand locations",
+      }),
+      entry("/settings/tracking-pages", "Customer tracking page", MapPinned, [P.trackingPages.manage], {
+        description: "Look, messages, support contacts and advertisements of the page customers follow their order on.",
+        keywords: "public order tracking link customer journey logo color language",
       }),
       entry("/settings/modules", "Modules", ToggleLeft, [P.organization.manage], {
         description: "Turn platform capabilities on or off for this organization.",
