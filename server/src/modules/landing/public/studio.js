@@ -33,7 +33,7 @@ const granted = () => consent() === 'granted'
 
 ;(function captureAttribution() {
   const params = new URLSearchParams(location.search)
-  const keys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'campaign_id', 'adset_id', 'ad_id']
+  const keys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'campaign_id', 'adset_id', 'ad_id', 'placement', 'lp_variant']
   const found = Object.fromEntries(keys.map(k => [k, params.get(k)]).filter(([, v]) => v))
   if (!Object.keys(found).length) return
   try { sessionStorage.setItem(ATTRIBUTION_KEY, JSON.stringify({ ...found, at: Date.now() })) } catch { /* ignore */ }
@@ -67,7 +67,7 @@ function startPixel() {
   for (const [name, data, id] of pending.splice(0)) send(name, data, id)
 }
 function send(name, data, eventID) {
-  window.fbq('trackSingle', tracking.pixelId, name, data, eventID ? { eventID } : undefined)
+  window.fbq(name === 'OrderSubmitted' ? 'trackSingleCustom' : 'trackSingle', tracking.pixelId, name, data, eventID ? { eventID } : undefined)
 }
 function metaEvent(name, data = {}, key = name) {
   if (name === 'Purchase' || !tracking.pixelId || !tracking.events.includes(name) || fired.has(key) || !granted()) return
@@ -300,7 +300,11 @@ function renderSummary() {
   if (quantity) quantity.textContent = String(draft.quantity)
 }
 
+// Once per visit: the first contact detail entered, or a valid submission.
+const checkoutStarted = () => metaEvent('InitiateCheckout', { content_ids: [draft.offer], content_type: 'product' }, 'InitiateCheckout:start')
+
 function change(name, value, silent) {
+  if (name === 'name' || name === 'phone') checkoutStarted()
   const previous = draft
   draft = { ...draft, [name]: value }
   if (name === 'wilaya') {
@@ -353,7 +357,7 @@ async function submit(event) {
     request = { order: orderBody, key: globalThis.crypto.randomUUID() }
     beacon('checkout_start')
   }
-  metaEvent('InitiateCheckout', { content_ids: [draft.offer], content_type: 'product' }, `InitiateCheckout:${request.key}`)
+  checkoutStarted()
   busy = true
   const button = root.querySelector('.submit')
   button.disabled = true
@@ -368,7 +372,7 @@ async function submit(event) {
     })
     const result = await response.json().catch(() => ({}))
     if (response.ok && result.reference) {
-      metaEvent('Lead', { content_ids: [draft.offer], content_type: 'product', currency: 'DZD', ...(Number.isFinite(result.total) ? { value: result.total } : {}) }, `Lead:${result.reference}`)
+      for (const name of ['Lead', 'OrderSubmitted']) metaEvent(name, { content_ids: [draft.offer], content_type: 'product', currency: 'DZD', ...(Number.isFinite(result.total) ? { value: result.total } : {}) }, `${name}:${result.reference}`)
       return confirmation(result.reference)
     }
     if (result.code === 'price') {

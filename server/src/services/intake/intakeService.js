@@ -11,7 +11,7 @@ import { resolveCatalogItem } from "../catalogService.js";
 import { createOrder } from "../orderService.js";
 import { matchingFromIntake, MATCHING_RETENTION_MS } from "../meta/metaEvents.js";
 import { shopifyConfigured } from "../shopify/shopifySync.js";
-import { DEFAULT_CONVERSION_RULES } from "../../../../shared/confirmation.js";
+import { BROWSER_EVENTS, DEFAULT_CONVERSION_RULES } from "../../../../shared/confirmation.js";
 import { LandingAdAssociation, MetaAssetGrant } from "../../modules/landing/models.js";
 import { LEGACY_ORGANIZATION_ID } from "../../core/tenancy/legacy.js";
 
@@ -116,7 +116,7 @@ export function publicIntakeConfig({ workspace, page, trackingWorkspace }) {
   return {
     page: { id: String(page._id), name: page.name, url: page.url, landingVersion: page.landingVersion || null },
     pixel: page.enabled && profile?.browserEnabled && /^\d+$/.test(profile.pixelId || "")
-      ? { pixelId: profile.pixelId, events: (page.events || []).filter((e) => ["PageView", "ViewContent", "InitiateCheckout", "Lead"].includes(e)), consentRequired: true }
+      ? { pixelId: profile.pixelId, events: (page.events || []).filter((e) => BROWSER_EVENTS.includes(e)), consentRequired: true }
       : null,
     products: (page.products || []).map(({ key, label }) => ({ key, label })),
   };
@@ -143,6 +143,7 @@ export const intakeBody = z.object({
     utm_source: short(250), utm_medium: short(250), utm_campaign: short(250), utm_content: short(250), utm_term: short(250),
     fbclid: short(500), campaign_id: z.string().regex(/^\d{1,32}$/).optional().catch(undefined),
     adset_id: z.string().regex(/^\d{1,32}$/).optional().catch(undefined), ad_id: z.string().regex(/^\d{1,32}$/).optional().catch(undefined),
+    placement: short(100), lp_variant: short(50),
     fbp: short(200), fbc: short(600), eventSourceUrl: short(2048),
   }).optional().default({}),
   client: z.object({ ip: short(45), userAgent: short(500) }).optional().default({}),
@@ -158,6 +159,11 @@ export async function deliveryAgencyFor(business) {
     ? DeliveryAgency.findOne({ code: "ABEX" }).lean()
     : DeliveryAgency.findOne({ active: true, businesses: business }).sort({ createdAt: 1 }).lean();
 }
+// Delivery methods a wilaya does not offer. A fee of 0 next to a paid method
+// means the agency has no such service there (see seed.js), not free delivery.
+// Both at 0 stays available: a brand that delivers for free everywhere.
+export const unavailableMethods = ({ homePrice, deskPrice }) =>
+  homePrice > 0 && deskPrice === 0 ? ["desk"] : deskPrice > 0 && homePrice === 0 ? ["home"] : [];
 // Whether an item needs a delivery address and a courier.
 export const itemShips = (business, catalog) =>
   currentIsLegacy() ? business === "LOGIX" : Boolean(catalog?.fulfillment?.requiresShipping);
@@ -237,6 +243,7 @@ async function createIntakeOrderInOrganization({ workspace, page, trackingWorksp
   const deliveryType = ships && body.shipping.method === "desk" ? "STOP_DESK" : "HOME";
   const agency = ships ? await deliveryAgencyFor(business) : null;
   const rate = agency && await DeliveryRate.findOne({ agencyId: agency._id, wilayaId: wilaya._id, active: true }).lean();
+  if (rate && unavailableMethods(rate).includes(body.shipping.method)) throw fieldError({ method: "delivery" });
   const deliveryKnown = !ships || Boolean(rate);
   const address = wilaya ? [body.shipping.commune, wilaya.name].join(", ") : "";
   const note = [

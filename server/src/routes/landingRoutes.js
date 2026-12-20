@@ -7,7 +7,7 @@ import { Wilaya } from "../models/index.js";
 import { DeliveryAgency, DeliveryRate } from "../models/delivery.js";
 import { MetaWorkspace, workspaceBrand } from "../models/meta.js";
 import { resolveCatalogItem } from "../services/catalogService.js";
-import { createIntakeOrder, publicIntakeConfig, trackingProfile } from "../services/intake/intakeService.js";
+import { createIntakeOrder, publicIntakeConfig, trackingProfile, unavailableMethods } from "../services/intake/intakeService.js";
 import { countLandingEvent } from "../modules/landing/counters.js";
 import {
   BUILTIN_PAGES,
@@ -80,14 +80,18 @@ async function checkoutDelivery(def) {
   ]);
   const byId = new Map(wilayas.map((w) => [String(w._id), w.agencyId]));
   const rates = {};
+  const unavailable = {};
   if (agency)
     for (const r of await DeliveryRate.find({ agencyId: agency._id, active: true }).lean()) {
       const code = byId.get(String(r.wilayaId));
-      if (code) rates[code] = { home: r.homePrice, desk: r.deskPrice };
+      if (!code) continue;
+      rates[code] = { home: r.homePrice, desk: r.deskPrice };
+      const blocked = unavailableMethods(r);
+      if (blocked.length) unavailable[code] = blocked;
     }
   const active = new Set(wilayas.map((w) => w.agencyId));
   return {
-    delivery: { wilayaScheme: 58, rates, unavailable: {} },
+    delivery: { wilayaScheme: 58, rates, unavailable },
     regions: regions.filter(([code]) => active.has(code)),
   };
 }
@@ -170,6 +174,7 @@ function intakeBody(body, req) {
       utm_source: s(a.utm_source, 250), utm_medium: s(a.utm_medium, 250), utm_campaign: s(a.utm_campaign, 250),
       utm_content: s(a.utm_content, 250), utm_term: s(a.utm_term, 250), fbclid: s(a.fbclid, 500),
       campaign_id: s(a.campaign_id, 32), adset_id: s(a.adset_id, 32), ad_id: s(a.ad_id, 32),
+      placement: s(a.placement, 100), lp_variant: s(a.lp_variant, 50),
       fbp: s(a.fbp, 200), fbc: s(a.fbc, 600), eventSourceUrl: s(a.eventSourceUrl, 2048),
     } : {},
     client: consent ? { ip: (forwarded || req.ip || "").replace(/^::ffff:/, "").slice(0, 45), userAgent: s(req.get("user-agent"), 500) } : {},

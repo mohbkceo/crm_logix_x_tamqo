@@ -211,6 +211,8 @@ export function Checkout({ initialConfig }) {
     if (field === 'product' || field === 'design') {
       track('logix_product_selection', { product: draft.product, design: draft.design, [field]: value })
     }
+    if (field === 'name' || field === 'phone')
+      track('logix_checkout_started', { product: draft.product, design: draft.design }, 'start')
     setDraft(previous => {
       if (field !== 'wilaya') return { ...previous, [field]: value }
       const available = deliveries.filter(method => getShipping(config.delivery, value, method) !== undefined)

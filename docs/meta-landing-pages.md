@@ -18,10 +18,13 @@ Edit a shared profile to switch every page using it. A profile can be removed fr
 | --- | --- | --- |
 | Page visit | PageView | Once on this page load |
 | Offer viewed | ViewContent | When the order section first becomes visible |
-| Checkout started | InitiateCheckout | First valid submission attempt for a checkout request |
+| Checkout started | InitiateCheckout | Once per visit, when the visitor starts entering a name or phone number (or submits a valid form) |
 | Order request submitted | Lead | The ERP returns the order reference (value = ERP total) |
+| Order request submitted | OrderSubmitted | Same moment as Lead, as a Meta custom event. Enable one of the two |
 
-The ERP injects the page configuration (ERP prices, ERP delivery fees, active wilayas, Pixel, events and the signed assignment) into the HTML; no secret reaches the browser. The checkout posts to `/lp/nfc-plaques/api/orders` with an `Idempotency-Key`; the ERP recomputes every price, so a stale price returns 409 and the page reloads the offer. Attribution (UTM, fbclid, `_fbp`/`_fbc`) is kept only with consent. Browser event IDs are unique per visit. The browser never sends Purchase. Purchase is sent by the ERP through the Conversions API, only after a genuine phone confirmation (see [Orders (auto)](orders-auto.md)).
+The ERP injects the page configuration (ERP prices, ERP delivery fees, active wilayas, Pixel, events and the signed assignment) into the HTML; no secret reaches the browser. The checkout posts to `/lp/nfc-plaques/api/orders` with an `Idempotency-Key`; the ERP recomputes every price, so a stale price returns 409 and the page reloads the offer. Attribution (UTM, fbclid, `_fbp`/`_fbc`) is kept only with consent. `placement` and `lp_variant` URL parameters are kept with the order as well. Browser event IDs are unique per visit. The browser never sends Purchase. Purchase is sent by the ERP through the Conversions API, only after a genuine phone confirmation (see [Orders (auto)](orders-auto.md)).
+
+A delivery method whose fee is 0 while the other method is paid is not offered in that wilaya: the agency has no such service there.
 
 If the ERP rejects a checkout because of its own setup (for example no default order source, an inactive product), the visitor gets a retry message and the reason is shown on the page card as the last error.
 

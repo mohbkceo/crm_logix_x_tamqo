@@ -40,7 +40,7 @@ const granted = () => consent() === 'granted'
 // UTM and click identifiers from the landing URL, kept for this tab only.
 function captureAttribution() {
   const params = new URLSearchParams(location.search)
-  const keys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'campaign_id', 'adset_id', 'ad_id']
+  const keys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'campaign_id', 'adset_id', 'ad_id', 'placement', 'lp_variant']
   const found = Object.fromEntries(keys.map(k => [k, params.get(k)]).filter(([, v]) => v))
   if (!Object.keys(found).length) return
   try {
@@ -88,7 +88,7 @@ function startPixel() {
 
 const pending = []
 function send(name, data, eventID) {
-  window.fbq('trackSingle', config.pixelId, name, data, eventID ? { eventID } : undefined)
+  window.fbq(name === 'OrderSubmitted' ? 'trackSingleCustom' : 'trackSingle', config.pixelId, name, data, eventID ? { eventID } : undefined)
 }
 
 // One id per page load, so event IDs never collide between visitors.

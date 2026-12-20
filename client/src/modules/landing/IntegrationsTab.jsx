@@ -5,7 +5,7 @@ import { date, useApi } from "../../api";
 import { Badge, ConfirmDialog, DataTable, ErrorBox, Field, Loading, Panel } from "../../components";
 import { send } from "./LandingEditor";
 
-const EVENTS = [["PageView", "Page visit"], ["ViewContent", "Offer viewed"], ["InitiateCheckout", "Checkout started"], ["Lead", "Order request submitted"]];
+const EVENTS = [["PageView", "Page visit"], ["ViewContent", "Offer viewed"], ["InitiateCheckout", "Checkout started"], ["Lead", "Order request submitted (Lead)"], ["OrderSubmitted", "Order request submitted (OrderSubmitted)"]];
 const VERIFY_TONE = { MATCH: "success", PARTIAL: "info", MISMATCH: "critical", ERROR: "critical", UNVERIFIED: "neutral" };
 const VERIFY_TEXT = {
   MATCH: "Every ad points to this page",

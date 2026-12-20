@@ -166,6 +166,8 @@ const acquisitionSchema = new Schema(
       campaign_id: String,
       adset_id: String,
       ad_id: String,
+      placement: String,
+      lp_variant: String,
       eventSourceUrl: String,
     },
     // SHA-256 values only, plus the identifiers Meta requires unhashed.

@@ -763,7 +763,7 @@ function AutoOrderDetails({ id, permissions, employees, onClose, onChanged, onCh
               <Section title="Landing page & attribution">
                 <Row label="Landing page">{a.landingPageName}{a.landingVersion ? ` · ${a.landingVersion}` : ""}</Row>
                 <Row label="Marketing consent">{a.consent ? "Granted" : "Not granted"}</Row>
-                {a.consent && ["utm_source", "utm_medium", "utm_campaign", "utm_content", "campaign_id", "adset_id", "ad_id"].map((k) =>
+                {a.consent && ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "campaign_id", "adset_id", "ad_id", "placement", "lp_variant"].map((k) =>
                   a.attribution?.[k] ? <Row key={k} label={k}>{a.attribution[k]}</Row> : null)}
                 {a.tracking && <Row label="Meta dataset">{`${a.tracking.profileName} · ${a.tracking.datasetId}`}</Row>}
               </Section>

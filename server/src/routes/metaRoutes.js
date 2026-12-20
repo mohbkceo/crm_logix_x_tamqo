@@ -14,7 +14,7 @@ import { shopifyConfigured } from "../services/shopify/shopifySync.js";
 import { postEvents, profileToken, retryEvent, recordCapiHealth, DEFAULT_GRAPH_VERSION } from "../services/meta/metaEvents.js";
 import { BUILTIN_PAGES, publishedUrl } from "../services/landing/builtinPages.js";
 import { escapeRegex, pagination } from "../services/filters.js";
-import { DEFAULT_CONVERSION_RULES, CONVERSION_MILESTONES, validateConversionRules } from "../../../shared/confirmation.js";
+import { BROWSER_EVENTS, DEFAULT_CONVERSION_RULES, CONVERSION_MILESTONES, validateConversionRules } from "../../../shared/confirmation.js";
 import {
   encryptCredentials,
   decryptCredentials,
@@ -81,8 +81,8 @@ const page = z
     enabled: z.boolean(),
     profileId: id.nullable(),
     events: z
-      .array(z.enum(["PageView", "ViewContent", "InitiateCheckout", "Lead"]))
-      .max(4)
+      .array(z.enum(BROWSER_EVENTS))
+      .max(BROWSER_EVENTS.length)
       .transform((values) => [...new Set(values)]),
     intakeEnabled: z.boolean().optional().default(false),
     landingVersion: z.string().trim().max(50).optional().default(""),

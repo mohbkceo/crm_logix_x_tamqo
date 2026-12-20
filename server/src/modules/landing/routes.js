@@ -13,7 +13,7 @@ import { reportingRange } from "../../domain/period.js";
 import { listCatalog, catalogModelFor, catalogFilter } from "../../services/catalogService.js";
 import { shopifyConfigured } from "../../services/shopify/shopifySync.js";
 import { BUILTIN_PAGES } from "../../services/landing/builtinPages.js";
-import { CONVERSION_MILESTONES, DEFAULT_CONVERSION_RULES, validateConversionRules } from "../../../../shared/confirmation.js";
+import { BROWSER_EVENTS, CONVERSION_MILESTONES, DEFAULT_CONVERSION_RULES, validateConversionRules } from "../../../../shared/confirmation.js";
 import {
   CHECKOUT_OBJECTIVES,
   DEVICE_KEYS,
@@ -808,7 +808,7 @@ const integrationBody = z.object({
   profileId: id.nullable(),
   profileWorkspaceId: z.string().max(80).nullable().optional(),
   enabled: z.boolean(),
-  events: z.array(z.enum(["PageView", "ViewContent", "InitiateCheckout", "Lead"])).max(4).transform((v) => [...new Set(v)]),
+  events: z.array(z.enum(BROWSER_EVENTS)).max(BROWSER_EVENTS.length).transform((v) => [...new Set(v)]),
   sourceId: id.nullable().optional(),
   telegramDestinationIds: z.array(z.string().max(40)).max(10).default([]),
   shopifyEnabled: z.boolean().default(false),

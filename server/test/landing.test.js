@@ -319,3 +319,31 @@ test("CAPI verification never reads the dataset with the CAPI token; Marketing A
   assert.equal(s2.diagnostics[profileA].capi.status, "OK", "ROAS failure never marks tracking broken");
   await admin.api.put(`${base}/connection`).send({ token: null, revision: s2.revision }).expect(200);
 });
+
+test("OrderSubmitted can be enabled, and placement and variant persist with the order", async () => {
+  const before = builtin(await state()).events;
+  await savePage({ events: ["PageView", "ViewContent", "InitiateCheckout", "OrderSubmitted"] }).expect(200);
+  const config = (await supertest(app).get(`${LP}/api/config`).expect(200)).body;
+  assert.deepEqual(config.tracking.events, ["PageView", "ViewContent", "InitiateCheckout", "OrderSubmitted"]);
+  await savePage({ events: ["PageView", "Purchase"] }).expect(400);
+  await order(checkout({ attribution: { utm_source: "ig", campaign_id: "11", adset_id: "22", ad_id: "33", placement: "Instagram_Reels", lp_variant: "B" } })).expect(201);
+  const { attribution } = (await Order.findOne().lean()).acquisition;
+  assert.deepEqual([attribution.campaign_id, attribution.adset_id, attribution.ad_id, attribution.placement, attribution.lp_variant], ["11", "22", "33", "Instagram_Reels", "B"]);
+  assert.equal(await MetaEvent.countDocuments(), 0, "submission is never a Purchase");
+  await savePage({ events: before }).expect(200);
+});
+
+test("a wilaya without a stop-desk service never offers it for free", async () => {
+  const agency = await DeliveryAgency.findOne({ code: "ABEX" });
+  const wilaya = await Wilaya.findOne({ agencyId: "38" });
+  await DeliveryRate.create({ agencyId: agency._id, wilayaId: wilaya._id, homePrice: 900, deskPrice: 0 });
+  await savePage({ name: "LogiX NFC plaques (rates)" }).expect(200); // new revision: fresh configuration
+  const { delivery, regions } = (await supertest(app).get(`${LP}/api/config`).expect(200)).body;
+  assert.deepEqual(delivery.unavailable, { 38: ["desk"] });
+  const commune = regions.find(([code]) => code === "38")[2][0][0];
+  const desk = await order(checkout({ wilaya: "38", commune, method: "desk" })).expect(422);
+  assert.deepEqual(desk.body.errors, { method: "delivery" });
+  assert.equal(await Order.countDocuments(), 0);
+  await order(checkout({ wilaya: "38", commune, method: "home" })).expect(201);
+  assert.equal((await Order.findOne().lean()).deliveryCharged, 900);
+});

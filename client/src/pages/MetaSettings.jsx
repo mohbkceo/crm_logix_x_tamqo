@@ -17,7 +17,8 @@ const eventLabels = {
   PageView: "Page visit",
   ViewContent: "Offer viewed",
   InitiateCheckout: "Checkout started",
-  Lead: "Order request submitted",
+  Lead: "Order request submitted (Lead)",
+  OrderSubmitted: "Order request submitted (OrderSubmitted)",
 };
 const emptyProfile = {
   name: "",
@@ -669,7 +670,7 @@ function RulesPanel({ base, data, reload, setFeedback }) {
               },
             ]}
           />
-          <p className="muted">Order submitted: no server event (browser Lead only, after consent). Contact attempts, cancellations and duplicates: never a Purchase.</p>
+          <p className="muted">Order submitted: no server event (browser Lead or OrderSubmitted only, after consent). Contact attempts, cancellations and duplicates: never a Purchase.</p>
           {data.can?.rules && drafts[page._id] && (
             <div className="row-actions"><button className="primary" onClick={() => save(page)}>Save rules</button></div>
           )}

@@ -38,6 +38,10 @@ export const FINAL_CONFIRMATION = ['CONFIRMED', 'CANCELLED', 'DUPLICATE'];
 export const SELF_CONFIRMATION = ['SELF_CONFIRMATION', 'SELF_CONFIRMED'];
 export const PENDING_CONFIRMATION = ['NEW', ...CONTACT_OUTCOMES, 'SELF_CONFIRMATION'];
 
+// Browser events a landing page may send after consent. OrderSubmitted is a
+// Meta custom event: a submitted cash-on-delivery request, never a Purchase.
+export const BROWSER_EVENTS = ['PageView', 'ViewContent', 'InitiateCheckout', 'Lead', 'OrderSubmitted'];
+
 // Server-side conversion milestones an administrator may map to Meta events.
 export const CONVERSION_MILESTONES = Object.freeze({
   PHONE_CONFIRMED: { label: 'Confirmed by phone', events: ['Purchase', 'OrderConfirmed'] },
