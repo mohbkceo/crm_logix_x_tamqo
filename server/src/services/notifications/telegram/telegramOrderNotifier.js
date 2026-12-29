@@ -8,6 +8,7 @@ import { loadOrderPhotos } from "./telegramOrderMedia.js";
 import { loadCreatorContact } from "./telegramOrderCreator.js";
 import { classifyTelegramFailure } from "./telegramClient.js";
 import { activeClient } from "./telegramSettings.js";
+import { queueDesignOrder } from "./telegramSync.js";
 import {
   fence,
   finishJob,
@@ -100,6 +101,7 @@ export async function processOrderCreatedJob(
       skipReason: "ORDER_UNAVAILABLE",
     });
   if (!job.deliveries.length) {
+    if (job.eventType === "ORDER_CREATED") await queueDesignOrder(order);
     // Landing-page orders go to the page's confirmation group when one is
     // configured, otherwise to the usual business-type destinations.
     const routed = job.eventType === "AUTO_ORDER_RECEIVED" && job.destinationIds?.length;

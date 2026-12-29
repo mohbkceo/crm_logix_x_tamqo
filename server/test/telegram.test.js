@@ -1901,6 +1901,95 @@ const designerPermissions = [
   P["tracking.issue"].view,
   P["tracking.issue"].create,
 ];
+test("new orders privately alert eligible designers after images arrive, with reversible production controls", async () => {
+  await connect();
+  await standardDestinations();
+  for (const [name, id, businessAccess] of [
+    ["designalert", 8121, ["LOGIX"]],
+    ["designpeer", 8122, ["LOGIX"]],
+    ["designrestricted", 8123, ["TAMQO"]],
+  ]) {
+    await link(
+      await employee(name, designerPermissions, {
+        operationalRoles: ["DESIGNER"],
+        businessAccess,
+      }),
+      id,
+    );
+  }
+  await link(admin, 8124);
+  const order = await createViaApi("LOGIX_ONLY", { notificationImageCount: 1 });
+  const flush = () =>
+    withOrganization(LEGACY_ORGANIZATION_ID, () =>
+      processWorkspaceTasks(telegramClient(TOKEN), new Date(), 100),
+    );
+  calls = [];
+  await runNotificationBatch();
+  await flush();
+  assert.equal(calls.length, 0);
+  await Order.updateOne(
+    { _id: order._id },
+    { $push: { images: await localImage() } },
+  );
+  await outbox.orderImagesChanged(order._id);
+  await runNotificationBatch();
+  assert.equal(String(sent("sendMessage")[0].body.chat_id), GROUP_LOGIX);
+  calls = [];
+  await flush();
+  await flush();
+  assert.deepEqual(
+    sent("sendMessage")
+      .map((c) => String(c.body.chat_id))
+      .sort(),
+    ["8121", "8122"],
+  );
+  assert.deepEqual(
+    calls.map((c) => c.name),
+    ["sendPhoto", "sendMessage", "sendPhoto", "sendMessage"],
+  );
+  for (const { body } of sent("sendMessage")) {
+    assert.ok(body.text.includes(order.orderNumber));
+    assert.match(body.text, /New order for design/);
+    assert.doesNotMatch(body.text, /0550000000/);
+  }
+  await tap(8121, "act G1");
+  assert.equal(
+    (await Order.findById(order._id)).tracking.stage,
+    "AT_PRODUCTION",
+  );
+  await tap(8121, "act G0");
+  assert.equal((await Order.findById(order._id)).tracking.stage, "PREPARING");
+});
+
+test("assignment before delivery cancels the team alert and keeps the assigned designer's card", async () => {
+  await connect();
+  const options = { operationalRoles: ["DESIGNER"] };
+  const assigned = await employee("alertowner", designerPermissions, options);
+  await link(assigned, 8125);
+  await link(await employee("alertother", designerPermissions, options), 8126);
+  const order = await createViaApi();
+  await runNotificationBatch();
+  calls = [];
+  await withOrganization(null, async () => {
+    const flush = (limit) =>
+      processWorkspaceTasks(telegramClient(TOKEN), new Date(), limit);
+    await flush(1);
+    assert.equal(await TelegramTask.countDocuments({ type: "designer" }), 2);
+    await Order.updateOne(
+      { _id: order._id },
+      { $set: { "tracking.designerId": assigned.user._id } },
+    );
+    await scanWorkspace();
+    await scanWorkspace();
+    await flush(100);
+    assert.deepEqual(
+      sent("sendMessage").map((c) => String(c.body.chat_id)),
+      ["8125"],
+    );
+    assert.match(sent("sendMessage")[0].body.text, /Assigned for design/);
+  });
+});
+
 test("private design cards send real artwork first, reject forwarded taps and change only tracking in place", async () => {
   await connect();
   const designer = await employee("artist", designerPermissions, {

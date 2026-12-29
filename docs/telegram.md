@@ -4,6 +4,14 @@ Start the bot in a **private chat** after linking your account. Tap a queue, the
 
 ## Employee workspace
 
+### Private designer alerts
+
+Linked employees with the **DESIGNER** operational role, Tracking visibility and access to the order's businesses receive a private card for each new unassigned Logix production order. The existing order-created notification waits for expected uploads before queuing the alert. A matching group is optional. An assigned order goes to its designer through the assignment notification. Landing-page orders enter design only after telephone confirmation. Imports and orders without a design stage are excluded.
+
+The bot sends the artwork first, followed by product quantities, instructions, customer name, wilaya and current stage. Phone and value require separate commercial or confirmation access. Grant `tracking.moveToProduction` and `tracking.moveToPreparing` to enable **Move to Production** and **Back to Preparing stage**. These buttons update the CRM tracking stage while preserving commercial status. Existing blocking issues, courier locks and revision checks apply. Already linked designers can use their current private bot chat.
+
+### Using the workspace
+
 - **Home** shows live counts for the work you can access. Use **My orders** for created, assigned and confirmed work. Select **Filter** for date or status and **Search** for a customer, phone, product, wilaya, order or tracking number. Custom ranges use two ISO dates separated by a space. Lists show six orders at a time. The legacy slash lists retain ten per page.
 - **Preparing** and **Production** use Tracking visibility, including eligible unassigned orders. The stage is separate from the commercial order status. Internal moves use the Tracking service. Ready to Ship invokes provider readiness and updates the CRM only on successful confirmation. Existing courier locks, blocking reports and revision checks still apply.
 - An opening card sends the latest approved design first, then remaining references in stored order. One photo or an album precedes the buttons. **Files** sends the stored original as a document. Choose **Upload**, choose a category, then use Telegram **Reply** on the named order prompt. Use **Send as file** to avoid Telegram photo compression. An upload appends a version. It never replaces an earlier reference. The CRM accepts up to six JPEG, PNG or WebP images per order or issue, 5 MiB and 25 megapixels each. See [private storage](cloudinary.md). PDF and SVG input remain excluded.

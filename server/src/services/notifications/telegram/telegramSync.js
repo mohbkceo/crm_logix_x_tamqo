@@ -1,5 +1,6 @@
 import { Order, Shipment } from "../../../models/index.js";
 import { User } from "../../../models/security.js";
+import { Membership, Role } from "../../../core/tenancy/models.js";
 import { TrackingEvent, TrackingIssue } from "../../../models/tracking.js";
 import {
   TelegramScreen,
@@ -8,6 +9,7 @@ import {
   TelegramDraft,
 } from "../../../models/telegram.js";
 import {
+  activeOrganizationId,
   runUnscoped,
   withOrganization,
 } from "../../../core/tenancy/context.js";
@@ -39,6 +41,68 @@ async function enqueue(key, type, orderId, userId, due, data = {}) {
   });
 }
 
+function waitingForDesign(o) {
+  return (
+    o &&
+    !o.deletedAt &&
+    !o.confirmationHold &&
+    !o.importBatchId &&
+    ["NEW", "CONFIRMED", "PREPARING"].includes(o.status) &&
+    o.tracking?.stage === "PREPARING" &&
+    !o.tracking.courierOwned
+  );
+}
+
+// The order outbox releases this only after the upload wait. Private delivery
+// has separate retries so a blocked designer chat cannot hold up the group.
+export async function queueDesignOrder(order, now = new Date()) {
+  if (!waitingForDesign(order) || order.tracking.designerId) return;
+  await enqueue("design:" + order._id, "design", order._id, null, now, {
+    entered: order.tracking.stageEnteredAt,
+  });
+}
+
+async function notifyDesigners(order, now, data) {
+  const roles = await Role.distinct("_id", { operationalRoles: "DESIGNER" });
+  const members = await Membership.find({
+    organizationId: activeOrganizationId(),
+    status: "ACTIVE",
+    $or: [
+      { inheritUserGrants: true },
+      { operationalRoles: "DESIGNER" },
+      { roleId: { $in: roles } },
+    ],
+  })
+    .select("userId inheritUserGrants")
+    .lean();
+  const ids = await User.distinct("_id", {
+    status: "ACTIVE",
+    telegramUserId: { $type: "string" },
+    $or: [
+      {
+        _id: {
+          $in: members.filter((m) => m.inheritUserGrants).map((m) => m.userId),
+        },
+        operationalRoles: "DESIGNER",
+      },
+      {
+        _id: {
+          $in: members.filter((m) => !m.inheritUserGrants).map((m) => m.userId),
+        },
+      },
+    ],
+  });
+  for (const id of ids)
+    await enqueue(
+      "designer:" + order._id + ":" + id,
+      "designer",
+      order._id,
+      id,
+      now,
+      data,
+    );
+}
+
 // Read committed changes outside CRM transactions. Overlap windows to cover
 // ordinary transaction latency. Stable task keys make overlap harmless.
 export async function scanWorkspace(now = new Date()) {
@@ -47,7 +111,7 @@ export async function scanWorkspace(now = new Date()) {
   const window = { $gte: since, $lte: now };
   const changes = Order.find({ updatedAt: window })
     .select(
-      "status tracking createdBy confirmation images updatedAt revision statusHistory deletedAt importBatchId",
+      "status tracking createdBy confirmation confirmationHold images updatedAt revision statusHistory deletedAt importBatchId",
     )
     .lean();
   for await (const o of changes.cursor()) {
@@ -62,6 +126,9 @@ export async function scanWorkspace(now = new Date()) {
       now,
     );
     if (o.deletedAt || o.importBatchId) continue;
+    // Automated orders first enter the design queue after phone confirmation.
+    if (c?.confirmedAt >= since && c.confirmedAt <= now)
+      await queueDesignOrder(o, now);
     const notify = (key, userId, text) =>
       userId &&
       enqueue(key + ":" + id + ":" + userId, "notice", id, userId, now, {
@@ -217,6 +284,34 @@ async function linked(id, chatId) {
 }
 async function deliver(task, client, now) {
   const { orderId: id, userId, type, data = {} } = task;
+  if (type === "design" || type === "designer") {
+    const order = await Order.findById(id).lean();
+    // Assigned work has its own targeted stage notice. Discard stale
+    // broadcasts, including orders that left and returned to preparing.
+    if (
+      !waitingForDesign(order) ||
+      order.tracking.designerId ||
+      +order.tracking.stageEnteredAt !== +data.entered
+    )
+      return;
+    if (type === "design") return notifyDesigners(order, now, data);
+    const designer = await linked(userId);
+    if (
+      !designer?.operationalRoles?.includes("DESIGNER") ||
+      !rights(designer).track ||
+      !(await orderAccess(designer, id)).production
+    )
+      return;
+    return card(
+      {
+        user: designer,
+        client,
+        screen: screenFor(designer, designer.telegramUserId),
+      },
+      id,
+      { notice: "🎨 New order for design" },
+    );
+  }
   if (type === "refresh") {
     const { order, shipment } = await loadOrder(id);
     if (!order || order.deletedAt) return;
