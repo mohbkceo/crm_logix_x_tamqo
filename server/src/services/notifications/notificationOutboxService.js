@@ -1,3 +1,4 @@
+import { scopedKey } from "../../core/tenancy/context.js";
 import { randomUUID } from "node:crypto";
 import {
   NotificationOutbox,
@@ -20,7 +21,7 @@ export async function enqueueOrderCreated(
   session,
   { expectedImages = 0 } = {},
 ) {
-  const setting = await TelegramSetting.findById("telegram")
+  const setting = await TelegramSetting.findById(scopedKey("telegram"))
     .select("enabled events")
     .session(session)
     .lean();
@@ -49,7 +50,7 @@ export const autoOrderKey = (orderId) => `AUTO_ORDER_RECEIVED:${orderId}`;
 // order is later confirmed no second notification is created: the existing
 // message is refreshed in place.
 export async function enqueueAutoOrderReceived(order, session) {
-  const setting = await TelegramSetting.findById("telegram")
+  const setting = await TelegramSetting.findById(scopedKey("telegram"))
     .select("enabled events")
     .session(session)
     .lean();

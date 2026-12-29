@@ -2,6 +2,13 @@ import { createHash, randomInt } from "node:crypto";
 import { TelegramLinkCode } from "../../../models/telegram.js";
 import { User } from "../../../models/security.js";
 import { audit } from "../../../models/security.js";
+import { activeOrganizationId } from "../../../core/tenancy/context.js";
+import { LEGACY_ORGANIZATION_ID } from "../../../core/tenancy/legacy.js";
+import {
+  effectiveUser,
+  resolveOrganization,
+} from "../../../core/tenancy/membership.js";
+import { moduleEnabled } from "../../../../../shared/modules.js";
 import { AppError } from "../../../errors.js";
 
 export const LINK_TTL_MS = 10 * 60000;
@@ -137,8 +144,19 @@ export async function unlinkTelegram(user, actor) {
 // user ID mapped to an ACTIVE CRM user. Never the username or display name.
 export async function resolveTelegramUser(from) {
   if (!from?.id || from.is_bot) return null;
-  return User.findOne({
+  const account = await User.findOne({
     telegramUserId: String(from.id),
     status: "ACTIVE",
-  }).lean();
+  });
+  if (!account) return null;
+  const { membership, organization } = await resolveOrganization(account, {
+    requested: activeOrganizationId() || LEGACY_ORGANIZATION_ID,
+  });
+  if (!membership || membership.support || !organization) return null;
+  const member = await effectiveUser(account, membership, organization);
+  member.telegramTracking =
+    moduleEnabled(organization, "design") ||
+    moduleEnabled(organization, "production");
+  member.telegramAuto = moduleEnabled(organization, "confirmation");
+  return member;
 }

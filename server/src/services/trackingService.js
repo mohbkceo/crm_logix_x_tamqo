@@ -709,6 +709,7 @@ export async function presentOrders(user, orders) {
       courierOwned: owned,
       images: (o.deletedAt ? [] : o.images || []).map((i) => ({
         _id: i._id,
+        category: i.category,
         url: `/api/order-media/${o._id}/${i._id}`,
       })),
       allowedTargets: stageTargets(user, o, shipment).filter(

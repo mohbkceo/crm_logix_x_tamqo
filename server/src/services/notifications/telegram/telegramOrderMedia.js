@@ -22,11 +22,12 @@ async function streamToBuffer(stream, limit = MAX_IMAGE_BYTES) {
 // Read through the same server-side storage paths as the authenticated media
 // route: signed Cloudinary URLs are generated, used and discarded here and are
 // never sent to Telegram. Legacy/migrating files fall back to local disk.
-async function readOriginal(image) {
+export async function readOriginal(image, original = false) {
   if (image.public_id) {
     try {
       const remote = await cloudinaryStorage.read(image, {
-        accept: "image/jpeg,image/webp",
+        original,
+        accept: original ? image.mime || "image/*" : "image/jpeg,image/webp",
       });
       return await streamToBuffer(remote.data);
     } catch (error) {
@@ -36,10 +37,17 @@ async function readOriginal(image) {
   return readFile(mediaPath(image.key));
 }
 
+export function orderedImages(order) {
+  const images = [...(order.images || [])];
+  const latest = images.findLastIndex((i) => i.category === "Approved");
+  if (latest > 0) images.unshift(...images.splice(latest, 1));
+  return images;
+}
+
 // Telegram photos are uploaded as multipart JPEG bytes (WebP is not a reliable
 // photo format across Telegram clients).
 export async function loadOrderPhotos(order, { read = readOriginal } = {}) {
-  const images = (order.images || []).slice(0, MAX_IMAGES);
+  const images = orderedImages(order).slice(0, MAX_IMAGES);
   const photos = [];
   let failed = 0;
   for (const [index, image] of images.entries()) {

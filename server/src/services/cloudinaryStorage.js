@@ -17,9 +17,12 @@ export const managedPublicId = (id) =>
   /^logix-crm\/(orders|issues)\/[a-f0-9-]{36}$/.test(id || "");
 export const checksum = (buffer) =>
   createHash("sha256").update(buffer).digest("hex");
-export const cloudinaryConfigured = () => Boolean(
-  process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET,
-);
+export const cloudinaryConfigured = () =>
+  Boolean(
+    process.env.CLOUDINARY_CLOUD_NAME &&
+    process.env.CLOUDINARY_API_KEY &&
+    process.env.CLOUDINARY_API_SECRET,
+  );
 export function configuredCloudinary() {
   const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } =
     process.env;
@@ -81,7 +84,15 @@ export async function prepareImage(file) {
 export const cloudinaryStorage = {
   async put(file, folder) {
     assert(["orders", "issues"].includes(folder), "Invalid media folder");
-    const output = await prepareImage(file);
+    // Fully decode for validation, but keep the original bytes. Only eager
+    // derivatives are converted for browser and Telegram navigation.
+    await prepareImage(file);
+    const {
+      width,
+      height,
+      format: codec,
+    } = await sharp(file.buffer).metadata();
+    const format = codec === "jpeg" ? "jpg" : codec;
     const sdk = configuredCloudinary();
     const public_id = `logix-crm/${folder}/${randomUUID()}`;
     // A timeout/crash can leave a remote asset even if upload never returned.
@@ -99,7 +110,6 @@ export const cloudinaryStorage = {
             resource_type: "image",
             type: "authenticated",
             overwrite: false,
-            format: "webp",
             eager: [320, 1600].map((size) => ({
               transformation: deliveryTransformation(size),
               format: "webp",
@@ -110,7 +120,7 @@ export const cloudinaryStorage = {
           (error, response) => (error ? reject(error) : resolve(response)),
         );
         stream.on("error", reject);
-        stream.end(output.data);
+        stream.end(file.buffer);
       });
       assert(
         result.public_id === public_id &&
@@ -133,17 +143,17 @@ export const cloudinaryStorage = {
           resource_type: "image",
           type: "authenticated",
           version: result.version,
-          format: "webp",
+          format,
         }),
         resource_type: "image",
         type: "authenticated",
         version: result.version,
-        format: "webp",
-        mime: "image/webp",
-        size: output.data.length,
-        width: output.info.width,
-        height: output.info.height,
-        sha256: checksum(output.data),
+        format,
+        mime: file.mimetype,
+        size: file.buffer.length,
+        width,
+        height,
+        sha256: checksum(file.buffer),
       };
     } catch {
       throw new AppError(
@@ -177,7 +187,7 @@ export const cloudinaryStorage = {
       resource_type: "image",
       type: "authenticated",
       version: image.version,
-      format: image.format || "webp",
+      format: original ? image.format || "webp" : "webp",
       ...(original
         ? {}
         : {

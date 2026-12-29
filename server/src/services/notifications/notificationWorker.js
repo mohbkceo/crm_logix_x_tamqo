@@ -1,5 +1,6 @@
 import { claimJob, releaseStaleWaiting } from "./notificationOutboxService.js";
 import { processOrderCreatedJob } from "./telegram/telegramOrderNotifier.js";
+import {runWorkspaceBatch} from "./telegram/telegramSync.js";
 import { runUpdateBatch } from "./telegram/telegramWebhook.js";
 import { runMetaBatch } from "../meta/metaEvents.js";
 import { runShopifyBatch } from "../shopify/shopifySync.js";
@@ -54,6 +55,7 @@ export function startNotificationWorker() {
     try {
       await runUpdateBatch();
       await runNotificationBatch();
+      await runWorkspaceBatch();
     } catch {
       // Never log Telegram request objects: their URL contains the bot token.
       console.error("[TELEGRAM] Notification worker dependency unavailable.");

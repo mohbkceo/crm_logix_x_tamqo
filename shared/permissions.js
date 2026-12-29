@@ -10,7 +10,7 @@ const groups = {
   // Brand AI credentials (OpenAI keys) and generation limits.
   ai: ['manage'],
   autoOrders: ['view','assign','outcome','confirm'],
-  tracking: ['view','viewAll','moveToProduction','moveToPreparing','markReady','revertReady','bulkUpdate','assign'],
+  tracking: ['view','viewAll','moveToProduction','moveToPreparing','markReady','revertReady','bulkUpdate','assign','uploadDesign','approveDesign'],
   'tracking.issue': ['create','resolve','view'],
   'tracking.issueTypes': ['manage'],
   'tracking.settings': ['manage'],

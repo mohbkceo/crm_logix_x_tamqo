@@ -90,10 +90,11 @@ export function MediaGallery({
               <a href={url} target="_blank" rel="noopener noreferrer">
                 <img
                   src={url + "?thumbnail=true"}
-                  alt={`Reference image ${index + 1}`}
+                  alt={`${image.category || "Reference"} image ${index + 1}`}
                   loading="lazy"
                 />
               </a>
+              {image.category && <small>{image.category}</small>}
               {editable && (
                 <>
                   <Field label={`Replace image ${index + 1}`}>

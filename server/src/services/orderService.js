@@ -242,7 +242,7 @@ export const productionTracking = (items) =>
 // `intake` (landing-page orders only) adds acquisition, confirmation and
 // Shopify data and places the order on confirmation hold: no production
 // stage, no courier parcel, no operational visibility until confirmed by phone.
-export async function createOrder(input, actor = "admin", { notify = false, expectedImages = 0, intake = null } = {}) {
+export async function createOrder(input, actor = "admin", { notify = false, expectedImages = 0, intake = null, onCreated } = {}) {
   const orderNumber = await allocateOrderNumber();
   return transaction(async (session) => {
     const data = await materialize(input, session);
@@ -293,6 +293,7 @@ export async function createOrder(input, actor = "admin", { notify = false, expe
       {},
       session,
     );
+    if (onCreated) await onCreated(order, session);
     // Manual CRM creation only (imports never pass notify). Committed atomically
     // with the order; delivery happens later in the notification worker.
     if (notify) await enqueueOrderCreated(order, session, { expectedImages });
@@ -303,7 +304,7 @@ export async function createOrder(input, actor = "admin", { notify = false, expe
 }
 // Shared by the CRM cancel route and Telegram actions: courier locks and
 // provider-cancellation confirmation are always enforced.
-export async function cancelOrder(id, actor, { providerCancellationConfirmed = false } = {}) {
+export async function cancelOrder(id, actor, { providerCancellationConfirmed = false, expectedRevision } = {}) {
   return transaction(async (session) => {
     const shipment = await Shipment.findOne({ orderId: id }).session(session);
     assert(
@@ -316,7 +317,7 @@ export async function cancelOrder(id, actor, { providerCancellationConfirmed = f
       "Resolve cancellation with the provider and confirm it before cancelling this order.",
       409,
     );
-    const order = await transition(id, "CANCELLED", actor, session);
+    const order = await transition(id, "CANCELLED", actor, session, {expectedRevision});
     if (shipment?.creationAttemptedAt)
       await OrderEvent.create(
         [
@@ -334,10 +335,11 @@ export async function cancelOrder(id, actor, { providerCancellationConfirmed = f
     return order;
   });
 }
+export const isEditableOrder = order => Boolean(order && !order.deletedAt && ["NEW", "CONFIRMED", "PREPARING", "READY_TO_SHIP",
+    "SHIPPED", "OUT_FOR_DELIVERY", "FAILED_DELIVERY"].includes(order.status));
 const editable = (order) => {
   assert(order, "Order not found", 404);
-  assert(!order.deletedAt && ["NEW", "CONFIRMED", "PREPARING", "READY_TO_SHIP",
-    "SHIPPED", "OUT_FOR_DELIVERY", "FAILED_DELIVERY"].includes(order.status),
+  assert(isEditableOrder(order),
     "This order can no longer be edited.", 409);
 };
 const parcelOptions = (order) => ({ confirmed: ["READY_TO_SHIP", "SHIPPED", "OUT_FOR_DELIVERY", "FAILED_DELIVERY"].includes(order.status) });
@@ -664,11 +666,12 @@ export function splitCents(totalCents, weights) {
     if (left-- > 0) r.cents++;
   return floors.filter((r) => r.cents > 0).map((r) => ({ brandCode: r.brandCode, amount: r.cents / 100 }));
 }
-export async function transition(id, to, actor = "admin", sessionOverride, { confirmation = false } = {}) {
+export async function transition(id, to, actor = "admin", sessionOverride, { confirmation = false, expectedRevision } = {}) {
   const run = async (session) => {
     const order = await Order.findById(id).session(session);
     assert(order, "Order not found", 404);
     assert(!order.deletedAt, "Deleted orders cannot change status.", 409);
+    assert(expectedRevision === undefined || order.revision === expectedRevision,"Order changed. Refresh before saving.",409);
     if (order.status === to) return order;
     // The generic CONFIRMED status never stands in for telephone
     // confirmation: held orders change only through Orders (auto).

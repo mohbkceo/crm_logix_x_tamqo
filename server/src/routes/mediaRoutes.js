@@ -91,6 +91,7 @@ function present({ order, document, field }, base) {
     images: document[field].map((i) => ({
       _id: i._id,
       url: `/api/${base}/${order._id}${field === "attachments" ? "/" + document._id : ""}/${i._id}`,
+      category: i.category,
       width: i.width,
       height: i.height,
       size: i.size,

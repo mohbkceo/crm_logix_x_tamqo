@@ -1,9 +1,41 @@
 # Telegram operations bot
 
-The CRM can post a compact notification to Telegram for every order created in
-the CRM, and lets linked team members look up orders and change their status
-from Telegram. The CRM stays the source of truth: every Telegram action runs the
-same business rules, permissions, audit log and concurrency checks as the web app.
+Start the bot in a **private chat** after linking your account. Tap a queue, then an order to see its artwork, instructions and available actions. The bot checks the active organization membership, role, business scope and order revision against the CRM. Existing group destinations, order links and slash commands remain available.
+
+## Employee workspace
+
+- **Home** shows live counts for the work you can access. Use **My orders** for created, assigned and confirmed work. Select **Filter** for date or status and **Search** for a customer, phone, product, wilaya, order or tracking number. Custom ranges use two ISO dates separated by a space. Lists show six orders at a time. The legacy slash lists retain ten per page.
+- **Preparing** and **Production** use Tracking visibility, including eligible unassigned orders. The stage is separate from the commercial order status. Internal moves use the Tracking service. Ready to Ship invokes provider readiness and updates the CRM only on successful confirmation. Existing courier locks, blocking reports and revision checks still apply.
+- An opening card sends the latest approved design first, then remaining references in stored order. One photo or an album precedes the buttons. **Files** sends the stored original as a document. Choose **Upload**, choose a category, then use Telegram **Reply** on the named order prompt. Use **Send as file** to avoid Telegram photo compression. An upload appends a version. It never replaces an earlier reference. The CRM accepts up to six JPEG, PNG or WebP images per order or issue, 5 MiB and 25 megapixels each. See [private storage](cloudinary.md). PDF and SVG input remain excluded.
+- **Report issue** uses enabled CRM issue types. Choose severity and reply with details or submit without a note. Open **Issues** to add evidence or resolve an open report. A manager can assign a designer or production employee from a card.
+- **Calls** lists outstanding automated orders assigned to you or unassigned and due. Use **Copy phone** or WhatsApp. Only attest confirmation after speaking to the customer. No answer and callbacks only record contact outcomes. **Call later** accepts 30 minutes, 1 hour, today at 15:00 when still available, tomorrow at 09:00, or a reply in `YYYY-MM-DD HH:MM` format. All times use Africa/Algiers. Reminders recheck the outcome, scheduled time and current assignee, falling back to the last contact employee.
+- **Work mode** reserves an order for 15 minutes in Telegram. Pause releases it. Resume continues the session, and Skip excludes that order until a new session. CRM edits remain possible and invalidate stale actions. Start a new session to revisit skipped items.
+- **Activity** separates orders you created in the period from actions performed during it and current assigned workload. Sales metrics reuse CRM reporting definitions. Order value includes delivery. Gross sales and net sales follow catalog revenue and realization rules. Neither measures cash collected. The design duration measures creation to the move into production. Units marked ready use current item quantities. Select Details for the Mini App or download an authorized PDF or Excel report.
+- **New order** opens the current draft. Forward references in that chat before opening **Review order**. For **Quick entry**, first send the customer message, then forward images. Text parsing suggests a phone, possible name, exact catalog and wilaya matches, quantity and desk delivery from common French or Arabic terms. Review the suggestions. Prices come from the CRM form. No text or image submits an order automatically.
+- Complete **Customer → Products → Review**. Save draft explicitly before closing. Discard an old draft before starting a different customer. If you send extra images after opening the form, reopen it to refresh. The draft and interaction screens expire after 24 hours. The form stages all selected images before creating the order. A versioned draft is consumed inside the same MongoDB transaction as the order. A repeated submission returns the existing order or a conflict, and never restarts courier creation. For a shipment warning, check the existing order in CRM.
+- The three-step editor is for the Logix/Tamqo workspace. Other organizations retain their own catalog workflow in CRM. Excel opens the existing CRM import preview and commit screens. No import runs from a forwarded document.
+
+## Workspace permissions
+
+Grant existing permissions in the employee or organization role editor, plus the correct businesses and operational roles. The bot never derives a role from a Telegram username.
+
+| Capability | Required access |
+| --- | --- |
+| Sales | `orders.viewOwn` or `orders.viewAll`, with `orders.create`, `orders.updateOwn` or `orders.updateAll` as appropriate. Suggestions need `customers.view`. |
+| Confirmation | Enabled confirmation module and `autoOrders.view`, plus `autoOrders.outcome` for contact results or `autoOrders.confirm` for phone confirmation and closing. |
+| Production | Enabled design or production module and `tracking.view`. Existing move/ready permissions and operational roles apply. Assignment requires `tracking.assign`. |
+| Artwork | New optional `tracking.uploadDesign` for drafts and `tracking.approveDesign` for approved or production files, each requiring current Tracking visibility. Sales reference additions use order edit rights. Existing restricted employees receive no automatic new grant. |
+| Reports and contacts | `tracking.issue.view/create/resolve` as needed, `tracking.contacts.view` for salesperson WhatsApp. Configure enabled issue types in Tracking. |
+| Analytics and imports | Sales totals require CRM analytics visibility and partnership access when relevant. Exports require `analytics.export`. Excel import requires both `imports.view` and `imports.execute`. |
+
+## Deployment
+
+1. Install the lockfile with `npm ci` (adds PDFKit for PDF generation), run `npm run build` and deploy the API and client together. Use the existing MongoDB replica set and notification worker. No data backfill or destructive migration is needed. Allow index creation for the new organization-scoped TelegramScreen, TelegramDraft, TelegramLease and TelegramTask collections. If auto-indexing is disabled, provision the indexes declared in `server/src/models/telegram.js` before enabling the bot, especially the unique order lease, unique task key and TTL indexes. Order, shipment, issue and activity scans also use the indexes in the order and tracking models.
+2. Serve the SPA at `/telegram/*` on the public HTTPS `CLIENT_URL` and proxy `/api/*` to the API. Allow six 5 MiB files plus multipart overhead. Forward `X-Telegram-Init` and `X-Organization-Id` without logging their values. The Mini App uses Telegram launch data from the URL fragment, checks the bot signature and auth date on every allowed API request, and creates no browser login. Reopen after one hour. Do not paste launch data in support tickets. See [Telegram validation](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app).
+3. Configure backend Cloudinary credentials and the bot below. Use a staging bot and test workspace for a real phone check. Verify original file bytes, mobile safe areas, a callback, a stale button, group routing and an independently verified courier readiness operation before production rollout.
+4. The notification loop scans committed changes about every 15 seconds, with overlapping windows and leased retry tasks. Initial startup looks back one minute. Private card updates are best effort and limited to active screens. Queued tasks retry up to eight times, respect rate-limit delays and expire 30 days after their due date. Delivery can lag under load. `TELEGRAM_DAILY_SUMMARY=true` opts active private users into an after-18:00 summary. `TELEGRAM_STAGE_ALERTS=true` enables four-day stage alerts for assigned work. Both default off.
+5. Keep destination groups private and restricted to the intended team. Existing routed notifications include the customer phone, order value and images. Use **Open privately** for the employee-specific card. Unlinking blocks future access but cannot recall images already sent to Telegram.
+
 
 ## 1. Create the bot
 
@@ -95,7 +127,7 @@ tracking number exists) and **Copy Phone**.
 * Images are read on the server (Cloudinary or legacy local storage) and uploaded
   to Telegram as files. Private image URLs are never sent.
 
-Only orders created in the CRM order form notify. Excel imports never do.
+Manual CRM and Mini App creations use the same outbox. Automated intake uses its configured confirmation destinations. Excel imports do not send creation notifications.
 Notifications are sent after the courier parcel has been created (and after the
 images attached in the same form finished uploading), so the tracking number is
 included when available.
@@ -132,7 +164,7 @@ Hyphenated and underscore forms both work (`/week-production` = `/week_productio
 
 | Command | Result |
 | --- | --- |
-| `/start`, `/help` | Instructions and the command list |
+| `/start`, `/help` | Private workspace for linked employees, or linking instructions. Help lists all commands. |
 | `/chatid` | Chat ID and Topic ID of the current group/topic |
 | `/link CODE` | Link your CRM account (private chat) |
 | `/today` | Orders created today (Africa/Algiers) |
@@ -174,3 +206,9 @@ original notification(s) are updated in place—no new notification is sent.
 | Bot ignores commands in a group | Disable privacy mode in BotFather, or use `/command@YourBot`. |
 | Commands never answer | Webhook not configured: `CLIENT_URL`/`TELEGRAM_WEBHOOK_BASE_URL` must be public HTTPS and route `/api/webhooks/telegram` to the API. Press **Test connection**. |
 | Buttons say “Link your Telegram account” | That person has not linked their CRM account, or their CRM user is disabled. |
+
+## Repeatable checks
+
+- Run `npm test` for the server suite. MongoDB runs in an isolated replica set. Telegram, courier and Cloudinary requests in the workspace tests use test doubles.
+- Run `npm run build` followed by `node scripts/telegram-mini-check.js` with Playwright Chromium and WebKit installed. The check serves the built SPA from intercepted requests, uses a mock CRM catalog, decodes two selected image previews on Products and Review, checks the submitted delivery rate and image count, and captures 390 × 844 layouts under `test-results/`.
+- Test a live webhook and the [Telegram Mini App launch flow](https://core.telegram.org/bots/webapps#launching-mini-apps-from-inline-buttons) separately. The browser script cannot verify native Telegram behavior, compression, bot permissions or production storage settings.

@@ -23,7 +23,8 @@ const pick = (o, keys) =>
         keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]),
       )
     : undefined;
-// Persist only what the handlers need: no photos, contacts or other content.
+import { workspaceMessage } from "./telegramWorkspace.js";
+// Only keep file handles in private chats. Bytes never enter the inbox.
 export function sanitizeUpdate(update) {
   const chat = (c) => pick(c, ["id", "type", "title"]);
   const from = (f) => pick(f, ["id", "is_bot", "username"]);
@@ -37,7 +38,13 @@ export function sanitizeUpdate(update) {
         is_topic_message: m.is_topic_message,
         chat: chat(m.chat),
         from: from(m.from),
-        text: typeof m.text === "string" ? m.text.slice(0, 500) : undefined,
+        ...(m.chat?.type==="private"?{
+          replyId:m.reply_to_message?.message_id,
+          ...(m.document?{document:pick(m.document,["file_id","file_size","mime_type"])}:{}),
+          ...(m.photo?.length?{photo:[pick(m.photo.at(-1),["file_id","file_size"])]}:{}),
+          ...(m.forward_origin?{forwarded:true}:{}),
+        }:{}),
+        text: typeof m.text === "string" ? m.text.slice(0, 500) : m.caption?.slice(0,500),
       },
     };
   }
@@ -127,7 +134,8 @@ export async function claimUpdate(now = new Date()) {
 export async function processUpdate(update, { setting, client }) {
   const payload = update.payload || {};
   if (update.kind === "message") {
-    if (payload.from?.is_bot || !payload.text?.startsWith("/")) return;
+    if (payload.from?.is_bot) return;
+    if (payload.forwarded || !payload.text?.startsWith("/")) return workspaceMessage(payload,client);
     await handleCommand(payload, { client, setting });
   } else if (update.kind === "callback_query") {
     await handleCallback(payload, { client, setting });

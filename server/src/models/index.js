@@ -377,6 +377,7 @@ export const Order = create(
     [{ "createdBy.userId": 1, createdAt: -1 }, {}],
     [{ createdAt: -1, _id: -1 }, {}],
     [{ status: 1, createdAt: -1 }, {}],
+    [{ updatedAt: 1 }, {}],
     [{ 'tracking.stage': 1, createdAt: -1, _id: -1 }, {}],
     [{ 'tracking.designerId': 1, 'tracking.stage': 1 }, {}],
     [{ 'tracking.productionId': 1, 'tracking.stage': 1 }, {}],
@@ -485,6 +486,7 @@ export const Shipment = create("Shipment", {
   importBatchId: { type: Schema.Types.ObjectId, ref: "ImportBatch" },
   importRowNumber: Number,
 }, [
+  [{ updatedAt: 1 }, {}],
   [{ agencyId: 1, providerParcelId: 1 }, {
     unique: true,
     partialFilterExpression: { provider: "ABEX", providerParcelId: { $type: "string" } },

@@ -116,7 +116,8 @@ app.get("/api/health", (_req, res) =>
 );
 app.use("/api/auth", authRoutes);
 app.get("/api/public/meta/:id", publicMetaConfig);
-app.use("/api", requireAuth);
+import { miniAuth, miniRoutes } from "./routes/telegramMiniRoutes.js";
+app.use("/api", (req,res,next)=>req.get("X-Telegram-Init") ? miniAuth(req,res,next) : requireAuth(req,res,next));
 // Account-level routes: the user's organizations, onboarding and platform
 // administration run outside any organization context.
 app.use("/api/organizations", accountOrganizationRoutes);
@@ -124,6 +125,7 @@ app.use("/api/platform", platformRoutes);
 // Everything below runs inside the selected organization (tenant isolation)
 // and answers only for enabled modules.
 app.use("/api", organizationContext, moduleGuard);
+app.use("/api/telegram-mini",miniRoutes);
 app.use("/api/org", organizationRoutes);
 app.use("/api/settings/meta/:business", metaRoutes);
 app.use("/api/landing-pages", landingPageRoutes);
@@ -217,6 +219,13 @@ app.use("/api", (_req, _res, next) =>
 );
 const dist = path.resolve(import.meta.dirname, "../../client/dist");
 if (existsSync(dist)) {
+  app.use("/telegram",(_req,res,next)=>{
+    // Allow Mini Apps in Telegram Web without relaxing the CRM shell.
+    const policy=res.getHeader("Content-Security-Policy");
+    if(policy)res.setHeader("Content-Security-Policy",String(policy).replace("frame-ancestors 'self'","frame-ancestors 'self' https://web.telegram.org"));
+    res.removeHeader("X-Frame-Options");
+    next();
+  });
   app.use(express.static(dist));
   app.get("/{*path}", (_req, res) =>
     res.sendFile(path.join(dist, "index.html")),

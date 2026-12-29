@@ -8,6 +8,9 @@ import {
 // The organization every request runs in. Set from the signed-in session;
 // the server validates it against the account's memberships.
 let activeOrganization = null;
+// Only the dedicated Mini App entry point opts in. Never persist init data.
+let telegramInit = "";
+export function setTelegramInit(raw){telegramInit=raw}
 export const setActiveOrganization = (id) => {
   activeOrganization = id ? String(id) : null;
 };
@@ -28,9 +31,10 @@ export async function api(path, options = {}) {
     typeof FormData !== "undefined" && options.body instanceof FormData;
   const organization = activeOrganization;
   const response = await fetch("/api" + path, {
-    credentials: "include",
+    credentials: telegramInit ? "omit" : "include",
     ...options,
     headers: {
+      ...(telegramInit?{"X-Telegram-Init":telegramInit}:{}),
       ...(organization ? { "X-Organization-Id": organization } : {}),
       ...(formData ? {} : { "Content-Type": "application/json" }),
       ...options.headers,
@@ -48,6 +52,7 @@ export async function api(path, options = {}) {
     (organization && answeredFor && answeredFor !== organization)
   )
     throw new StaleOrganizationError();
+  if(options.asBlob && response.ok)return response.blob();
   if (response.status === 204) return null;
   const data = await response.json();
   if (!response.ok) {

@@ -28,36 +28,38 @@ const destinationSchema = new Schema(
 // secret is stored only as a SHA-256 digest.
 export const TelegramSetting = mongoose.model(
   "TelegramSetting",
-  scoped(new Schema(
-    {
-      _id: { type: String, default: "telegram" },
-      enabled: { type: Boolean, default: false },
-      encryptedToken: { type: String, select: false },
-      webhookSecretHash: { type: String, select: false },
-      botId: String,
-      botUsername: String,
-      botName: String,
-      connectedAt: Date,
-      webhookUrl: String,
-      webhookConfiguredAt: Date,
-      webhookError: { type: String, maxlength: 500 },
-      lastConnectionTestAt: Date,
-      lastConnectionTestOk: Boolean,
-      lastNotificationError: {
-        at: Date,
-        message: { type: String, maxlength: 500 },
-        destinationName: String,
-        orderNumber: String,
+  scoped(
+    new Schema(
+      {
+        _id: { type: String, default: "telegram" },
+        enabled: { type: Boolean, default: false },
+        encryptedToken: { type: String, select: false },
+        webhookSecretHash: { type: String, select: false },
+        botId: String,
+        botUsername: String,
+        botName: String,
+        connectedAt: Date,
+        webhookUrl: String,
+        webhookConfiguredAt: Date,
+        webhookError: { type: String, maxlength: 500 },
+        lastConnectionTestAt: Date,
+        lastConnectionTestOk: Boolean,
+        lastNotificationError: {
+          at: Date,
+          message: { type: String, maxlength: 500 },
+          destinationName: String,
+          orderNumber: String,
+        },
+        events: {
+          ORDER_CREATED: { type: Boolean, default: true },
+          AUTO_ORDER_RECEIVED: { type: Boolean, default: true },
+        },
+        destinations: { type: [destinationSchema], default: [] },
+        updatedBy: actorSchema,
       },
-      events: {
-        ORDER_CREATED: { type: Boolean, default: true },
-        AUTO_ORDER_RECEIVED: { type: Boolean, default: true },
-      },
-      destinations: { type: [destinationSchema], default: [] },
-      updatedBy: actorSchema,
-    },
-    { timestamps: true, optimisticConcurrency: true },
-  )),
+      { timestamps: true, optimisticConcurrency: true },
+    ),
+  ),
 );
 
 const deliverySchema = new Schema(
@@ -169,3 +171,68 @@ linkSchema.index({ userId: 1 });
 // Keep expired rows briefly for audit clarity, then let MongoDB remove them.
 linkSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 });
 export const TelegramLinkCode = mongoose.model("TelegramLinkCode", linkSchema);
+
+// Short-lived interaction state only. Orders, issues and permissions stay in CRM.
+function temporary(name, fields, indexes = []) {
+  const schema = new Schema(
+    { ...fields, expiresAt: { type: Date, required: true } },
+    { timestamps: true, optimisticConcurrency: true },
+  );
+  schema.plugin(tenantScoped);
+  schema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+  for (const [keys, options] of indexes) schema.index(keys, options);
+  return mongoose.model(name, schema);
+}
+const owner = { userId: Schema.Types.ObjectId, chatId: String };
+export const TelegramScreen = temporary(
+  "TelegramScreen",
+  {
+    ...owner,
+    messageId: Number,
+    generation: { type: Number, default: 0 },
+    state: { type: Schema.Types.Mixed, default: () => ({}) },
+    orderId: Schema.Types.ObjectId,
+    revision: Number,
+    media: String,
+    prompt: String,
+    buttons: [String],
+  },
+  [[{ orderId: 1 }], [{ userId: 1, chatId: 1, messageId: 1 }]],
+);
+export const TelegramLease = temporary(
+  "TelegramLease",
+  {
+    orderId: Schema.Types.ObjectId,
+    screenId: Schema.Types.ObjectId,
+    userId: Schema.Types.ObjectId,
+  },
+  [[{ organizationId: 1, orderId: 1 }, { unique: true }]],
+);
+export const TelegramDraft = temporary(
+  "TelegramDraft",
+  {
+    ...owner,
+    form: Schema.Types.Mixed,
+    suggestion: String,
+    files: [
+      { fileId: String, mime: String, size: Number, asset: Schema.Types.Mixed },
+    ],
+    orderId: Schema.Types.ObjectId,
+  },
+  [[{ userId: 1, createdAt: -1 }], [{ updatedAt: 1 }]],
+);
+export const TelegramTask = temporary(
+  "TelegramTask",
+  {
+    key: String,
+    type: String,
+    userId: Schema.Types.ObjectId,
+    orderId: Schema.Types.ObjectId,
+    due: Date,
+    lockedUntil: Date,
+    attempts: { type: Number, default: 0 },
+    done: Boolean,
+    data: Schema.Types.Mixed,
+  },
+  [[{ organizationId: 1, key: 1 }, { unique: true }], [{ done: 1, due: 1 }]],
+);

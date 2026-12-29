@@ -70,10 +70,13 @@ export function autoOrderSummary(order) {
     `🌐 ${escapeHtml(order.acquisition?.landingPageName || "Landing page")}`,
     "",
     `<b>☎️ ${escapeHtml(CONFIRMATION_LABELS[c.status] || c.status || "New")}</b>${c.attempts ? ` · ${c.attempts} contact attempt${c.attempts === 1 ? "" : "s"}` : ""}`,
-    ...(c.assignee?.name ? [`👤 Assigned: ${escapeHtml(c.assignee.name)}`] : []),
+    ...(c.assignee?.name
+      ? [`👤 Assigned: ${escapeHtml(c.assignee.name)}`]
+      : []),
     ...(order.confirmationHold ? [] : [`${statusLine(order.status)}`]),
     "",
     ...items,
+    ...(!order.images?.length ? ["No attachment available"] : []),
     `💰 ${escapeHtml(formatMoney(order.totalOrderValue))}`,
     "",
     `👤 ${escapeHtml(order.customer?.name || "—")}`,
@@ -83,6 +86,19 @@ export function autoOrderSummary(order) {
   ].join("\n");
 }
 
+export function groupLookup(order, shipment, { title = "📦 ORDER" } = {}) {
+  return [
+    "<b>" + title + " · #" + escapeHtml(order.orderNumber) + "</b>",
+    statusLine(order.status),
+    order.tracking?.stage && "Stage · " + humanStatus(order.tracking.stage),
+    order.confirmationHold &&
+      "Confirmation · " + humanStatus(order.confirmation?.status),
+    shipment?.tracking &&
+      "Tracking · <code>" + escapeHtml(shipment.tracking) + "</code>",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
 export function orderSummary(order, shipment, { title = "🆕 ORDER" } = {}) {
   if (order.acquisition?.channel === "LANDING_PAGE" && order.confirmationHold)
     return autoOrderSummary(order);
@@ -97,6 +113,17 @@ export function orderSummary(order, shipment, { title = "🆕 ORDER" } = {}) {
       : []),
     `<b>${statusLine(order.status)}</b>`,
     "",
+    ...(order.tracking?.stage
+      ? ["Stage · " + humanStatus(order.tracking.stage)]
+      : []),
+    ...(!order.images?.length
+      ? [
+          "No attachment available",
+          ...(order.items?.some((i) => i.business === "LOGIX")
+            ? ["⚠️ Missing artwork"]
+            : []),
+        ]
+      : []),
     `📦 Tracking: ${tracking ? `<code>${escapeHtml(tracking)}</code>` : "Pending"}`,
     "",
     `💰 ${escapeHtml(formatMoney(order.totalOrderValue))} | ${quantity} ${quantity === 1 ? "Unit" : "Units"}`,
@@ -119,7 +146,12 @@ export const cb = {
 // malformed contact never breaks the whole keyboard.
 const contactButton = (contact) =>
   contact?.name && /^https:\/\/wa\.me\/[1-9]\d{7,14}$/.test(contact.url || "")
-    ? [{ text: `Contact ${String(contact.name).slice(0, 40)}`, url: contact.url }]
+    ? [
+        {
+          text: `Contact ${String(contact.name).slice(0, 40)}`,
+          url: contact.url,
+        },
+      ]
     : [];
 
 // `contact` is the order creator's WhatsApp link from loadCreatorContact().
@@ -140,7 +172,13 @@ export function summaryKeyboard(order, shipment, contact = null) {
         ]
       : []),
   ];
-  return [first, ...(second.length ? [second] : [])];
+  return [
+    first,
+    ...(second.length ? [second] : []),
+    ...(order.images
+      ? [[{ text: "Open privately", callback_data: "private:" + order._id }]]
+      : []),
+  ];
 }
 
 export const daysSince = (date, now = new Date()) =>

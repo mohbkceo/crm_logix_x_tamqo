@@ -937,7 +937,8 @@ test("optional images validate actual content, remain private, and failure leave
   assert.ok([403, 404].includes((await outsider.api.get(url)).status));
   const saved = await Order.findById(o._id);
   assert.equal(saved.status, "NEW");
-  assert.equal(saved.images[0].mime, "image/webp");
+  assert.equal(saved.images[0].mime, "image/png");
+  assert.equal(saved.images[0].size, buffer.length);
   assert.equal(saved.totalOrderValue, o.totalOrderValue);
   assert.equal(
     (

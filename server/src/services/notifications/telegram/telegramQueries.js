@@ -1,3 +1,4 @@
+import { visibility } from "./telegramScope.js";
 import { Order, Shipment } from "../../../models/index.js";
 import { P, can, orderScope } from "../../../authorization.js";
 import { trackingScope } from "../../trackingService.js";
@@ -24,7 +25,12 @@ const canViewOrders = (user) =>
 // The same visibility rules as the CRM: order permissions use orderScope;
 // production lists also accept the Tracking scope.
 export function readScope(user, { production = false } = {}) {
-  if (production && can(user, P.tracking.view)) return trackingScope(user);
+  if (
+    production &&
+    user.telegramTracking !== false &&
+    can(user, P.tracking.view)
+  )
+    return trackingScope(user);
   if (canViewOrders(user))
     return orderScope(user, !can(user, P.orders.viewAll));
   throw new AppError(
@@ -131,7 +137,13 @@ function openButtons(orders) {
   return rows;
 }
 
-export async function renderList(user, code, page = 1, now = new Date()) {
+export async function renderList(
+  user,
+  code,
+  page = 1,
+  now = new Date(),
+  privateChat = false,
+) {
   const list = LISTS[code];
   if (!list) throw new AppError("Unknown list.", 400, "TELEGRAM_UNKNOWN");
   const filter = {
@@ -168,7 +180,7 @@ export async function renderList(user, code, page = 1, now = new Date()) {
         .select("orderId tracking")
         .lean();
   const lines = orders.map((o) => {
-    let line = orderLine(o, {
+    let line = orderLine(privateChat ? o : { ...o, customer: {} }, {
       stage: list.production,
       now,
       shipment: shipments.find((s) => String(s.orderId) === String(o._id)),
@@ -189,7 +201,11 @@ export async function renderList(user, code, page = 1, now = new Date()) {
   return {
     text,
     keyboard: [
-      ...openButtons(orders),
+      ...(privateChat
+        ? orders.map((o) => [
+            { text: "Open " + o.orderNumber, callback_data: "open:" + o._id },
+          ])
+        : openButtons(orders)),
       ...(list.single ? [] : navigation(code, page, pages)),
     ],
   };
@@ -201,7 +217,7 @@ export async function findOrder(user, query) {
     .trim()
     .slice(0, 150);
   if (!q) return null;
-  const scope = readScope(user);
+  const scope = visibility(user);
   const byNumber = await Order.findOne({
     $and: [scope, notDeleted, { orderNumber: q.toUpperCase() }],
   })

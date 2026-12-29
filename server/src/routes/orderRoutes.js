@@ -1,3 +1,4 @@
+import {getDraft,adoptDraft,existingOrder} from "./telegramMiniRoutes.js";
 import { Router } from "express";
 import { z } from "zod";
 import { Order, OrderEvent, Shipment } from "../models/index.js";
@@ -106,8 +107,13 @@ router.post("/", async (req, res) => {
   // Images upload in follow-up requests; the Telegram job waits for them.
   const expectedImages = z.coerce.number().int().min(0).max(6).catch(0)
     .parse(req.body?.notificationImageCount ?? 0);
-  const order = await createOrder(req.body, req.actor, { notify: true, expectedImages });
-  const delivery = await deliveryService.createAutomatically(order, req.actor);
+  const draft=req.telegram?await getDraft(req,req.body.draftId):null;
+  if(draft?.orderId)return res.json(await existingOrder(req,draft));
+  if(draft)assert(draft.form && draft.__v===req.body.draftRevision,"Review the latest draft before submitting.",409);
+  const order = await createOrder(req.body, req.actor, { notify: true, expectedImages:draft?0:expectedImages,
+    ...(draft?{onCreated:(created,session)=>adoptDraft(req,draft,created,session)}:{})
+  });
+  const delivery = await deliveryService.createAutomatically(order, req.actor).catch(()=>({shipmentSync:{attempted:true,success:false,error:"Order saved. Check shipment in CRM."}}));
   // Release only after courier synchronization so the notification carries
   // the latest Shipment tracking. Never fails the response.
   await releaseOrderCreated(order._id);
@@ -116,6 +122,7 @@ router.post("/", async (req, res) => {
   const current = await Order.findById(order._id)
     .lean()
     .catch(() => null);
+  if(draft)return res.status(201).json({_id:order._id,orderNumber:order.orderNumber,revision:(current||order).revision,tracking:delivery?.shipment?.tracking,shipmentSync:delivery?.shipmentSync});
   res.status(201).json({ ...(current || order.toObject()), ...delivery });
 });
 router.get("/", async (req, res) => {
@@ -206,6 +213,7 @@ router.get("/:id", async (req, res) => {
     shipment?.tracking && String(shipment.agencyId) === String(order.delivery?.agencyId) &&
     stageTargets(req.user, order, shipment).includes('READY_TO_SHIP');
   if (deliveryAgency) delete deliveryAgency.config;
+  if(req.telegram)order.images=order.images.map(({_id,category})=>({_id,category}));
   res.json({
     ...order,
     shipment,
@@ -216,9 +224,11 @@ router.get("/:id", async (req, res) => {
     ),
   });
 });
-router.patch("/:id", async (req, res) =>
-  res.json(await editOrder(req.params.id, req.body, req.actor)),
-);
+router.patch("/:id", async (req,res)=>{
+ const saved=await editOrder(req.params.id,req.body,req.actor);
+ if(req.telegram)return res.json({_id:saved._id,orderNumber:saved.orderNumber,revision:saved.revision,shipmentSync:saved.shipmentSync});
+ res.json(saved);
+});
 router.delete("/:id", async (req, res) => {
   const body = z.object({ revision: z.number().int().min(0),
     reason: z.string().max(2000).optional(), providerDeletionConfirmed: z.boolean().optional() }).parse(req.body);

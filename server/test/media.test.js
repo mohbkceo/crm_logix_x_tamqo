@@ -168,7 +168,8 @@ test("signed backend upload stores only asset references/metadata and preserves 
   assert.ok(image.secure_url.startsWith("https://res.cloudinary.com/"));
   assert.ok(!image.secure_url.includes("/s--"));
   assert.equal(image.key, undefined);
-  assert.equal(image.mime, "image/webp");
+  assert.equal(image.mime, "image/png");
+  assert.deepEqual(cloud.assets.get(image.public_id), png);
   assert.equal(String(image.uploadedBy.userId), String(owner.user._id));
   assert.equal(current.revision, 1);
   assert.equal(current.status, o.status);
@@ -180,7 +181,6 @@ test("signed backend upload stores only asset references/metadata and preserves 
     resource_type: "image",
     type: "authenticated",
     overwrite: false,
-    format: "webp",
     eager: [320, 1600].map((size) => ({
       transformation: deliveryTransformation(size),
       format: "webp",
@@ -526,7 +526,6 @@ test("failed eager previews do not attach an unusable image", async () => {
   assert.equal((await Order.findById(o._id)).images.length, 0);
   assert.equal(await MediaCleanup.countDocuments(), 1);
 });
-
 test("cleanup fails closed when reference checks are unavailable", async (t) => {
   const o = await order(),
     saved = await add(o);

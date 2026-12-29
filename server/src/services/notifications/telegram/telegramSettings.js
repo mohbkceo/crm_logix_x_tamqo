@@ -24,7 +24,7 @@ const sha256 = (value) => createHash("sha256").update(String(value)).digest();
 // Telegram command names may only contain a-z, 0-9 and "_". Hyphenated forms
 // such as /week-production are accepted when typed, and normalized.
 export const BOT_COMMANDS = [
-  ["start", "Show basic instructions"],
+  ["start", "Open your workspace"],
   ["help", "List available commands"],
   ["chatid", "Show this chat's Group ID and Topic ID"],
   ["link", "Link your CRM account: /link CODE"],

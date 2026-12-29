@@ -51,6 +51,20 @@ const { parseCommand } =
 const { P } = await import("../../shared/permissions.js");
 const { fakeCloudinary } = await import("./fixtures/cloudinary.js");
 
+const { TelegramScreen, TelegramDraft, TelegramTask, TelegramLease } =
+  await import("../src/models/telegram.js");
+const { scanWorkspace, processWorkspaceTasks } =
+  await import("../src/services/notifications/telegram/telegramSync.js");
+const { telegramClient } =
+  await import("../src/services/notifications/telegram/telegramClient.js");
+const { withOrganization } = await import("../src/core/tenancy/context.js");
+const { LEGACY_ORGANIZATION_ID } =
+  await import("../src/core/tenancy/legacy.js");
+const { personalReport, exportReport } =
+  await import("../src/services/notifications/telegram/telegramReports.js");
+const { orderAccess, queueFilter } =
+  await import("../src/services/notifications/telegram/telegramScope.js");
+const { createHmac } = await import("node:crypto");
 const TOKEN = "123456789:AAEhBOweik6ad6PsVMRxjeQKbOTYa1cX0Aa";
 const TOKEN2 = "987654321:BBEhBOweik6ad6PsVMRxjeQKbOTYa1cX0Bb";
 const GROUP_LOGIX = "-1001234567890";
@@ -364,6 +378,10 @@ beforeEach(async () => {
     NotificationOutbox,
     TelegramUpdate,
     TelegramLinkCode,
+    TelegramScreen,
+    TelegramDraft,
+    TelegramTask,
+    TelegramLease,
   ])
     await Model.deleteMany({});
   await User.updateMany(
@@ -566,14 +584,12 @@ test("destinations can be added, validated, edited, tested and deleted", async (
     [GROUP_LOGIX, 12, ["LOGIX_ONLY", "PARTNERSHIP"], true],
   );
   const bad = (body) =>
-    admin.api
-      .post("/api/settings/telegram/destinations")
-      .send({
-        name: "x",
-        chatId: GROUP_LOGIX,
-        businessTypes: ["LOGIX_ONLY"],
-        ...body,
-      });
+    admin.api.post("/api/settings/telegram/destinations").send({
+      name: "x",
+      chatId: GROUP_LOGIX,
+      businessTypes: ["LOGIX_ONLY"],
+      ...body,
+    });
   assert.equal((await bad({ chatId: "@mygroup" })).status, 400);
   assert.equal((await bad({ chatId: "-100abc" })).status, 400);
   assert.equal((await bad({ messageThreadId: "abc" })).status, 400);
@@ -667,6 +683,7 @@ test("formatter renders the compact summary, creator, status emoji and buttons",
       "",
       "<b>🟡 NEW</b>",
       "",
+      "No attachment available",
       "📦 Tracking: <code>ABEX-123456</code>",
       "",
       "💰 11,400 DA | 3 Units",
@@ -718,11 +735,8 @@ test("formatter renders the compact summary, creator, status emoji and buttons",
       ["Copy Phone"],
     );
   assert.equal(
-    formatter.summaryKeyboard(
-      { ...order, customer: { name: "x" } },
-      null,
-      null,
-    ).length,
+    formatter.summaryKeyboard({ ...order, customer: { name: "x" } }, null, null)
+      .length,
     1,
     "no empty second row",
   );
@@ -1321,9 +1335,8 @@ test("the summary names the order creator and Contact follows their current What
     .sort({ createdAt: 1 })
     .lean();
   assert.equal(first.createdBy.name, "Hichem");
-  const { loadCreatorContact } = await import(
-    "../src/services/notifications/telegram/telegramOrderCreator.js"
-  );
+  const { loadCreatorContact } =
+    await import("../src/services/notifications/telegram/telegramOrderCreator.js");
   assert.deepEqual(await loadCreatorContact(first), {
     name: "Hichem",
     url: "https://wa.me/213550123456",
@@ -1858,4 +1871,421 @@ test("cancellation is hidden once a courier parcel exists; production stages use
     [after.status, after.tracking.stage],
     ["NEW", "AT_PRODUCTION"],
   );
+});
+
+const privateChat = (id) => ({ from: { id }, chat: { id, type: "private" } });
+async function screen(id) {
+  return TelegramScreen.findOne({ chatId: String(id) }).sort({ updatedAt: -1 });
+}
+async function tap(id, action) {
+  const s = await screen(id);
+  const index = s.buttons.indexOf(action);
+  assert.ok(
+    index !== -1,
+    action +
+      " missing from " +
+      s.buttons.join(",") +
+      " " +
+      JSON.stringify(sent("sendMessage").at(-1)?.body),
+  );
+  return press("w:" + s._id + ":" + s.generation + ":" + index, {
+    ...privateChat(id),
+    message_id: s.messageId,
+  });
+}
+const designerPermissions = [
+  P.tracking.view,
+  P.tracking.moveToProduction,
+  P.tracking.moveToPreparing,
+  P.tracking.uploadDesign,
+  P["tracking.issue"].view,
+  P["tracking.issue"].create,
+];
+test("private design cards send real artwork first, reject forwarded taps and change only tracking in place", async () => {
+  await connect();
+  const designer = await employee("artist", designerPermissions, {
+    operationalRoles: ["DESIGNER"],
+  });
+  await link(designer, 8011);
+  await link(admin, 8012);
+  const order = await createViaApi();
+  await Order.updateOne(
+    { _id: order._id },
+    { $push: { images: await localImage() } },
+  );
+  const home = await command("/start", privateChat(8011));
+  assert.match(home.text, /Design workspace/);
+  assert.doesNotMatch(JSON.stringify(home), /New order/);
+  await tap(8011, "list waiting");
+  await tap(8011, "open " + order._id + " 0");
+  assert.deepEqual(
+    calls.map((c) => c.name),
+    ["answerCallbackQuery", "sendPhoto", "sendMessage"],
+  );
+  assert.doesNotMatch(sent("sendMessage")[0].body.text, /0550000000| DA/);
+  const s = await screen(8011);
+  const data =
+    "w:" + s._id + ":" + s.generation + ":" + s.buttons.indexOf("act G1");
+  assert.equal(
+    (await press(data, { ...privateChat(8012), message_id: s.messageId }))
+      .answer.show_alert,
+    true,
+  );
+  const moved = await tap(8011, "act G1");
+  assert.match(moved.edit.text, /At Production/);
+  assert.equal(moved.edit.message_id, s.messageId);
+  assert.equal(sent("sendPhoto").length, 0);
+  const fresh = await Order.findById(order._id);
+  assert.equal(fresh.status, "NEW");
+  assert.equal(fresh.tracking.stage, "AT_PRODUCTION");
+  assert.equal(fresh.images.length, 1);
+  assert.equal(
+    (await press(data, { ...privateChat(8011), message_id: s.messageId }))
+      .answer.show_alert,
+    true,
+  );
+  await tap(8011, "act G0");
+  assert.equal((await Order.findById(order._id)).tracking.stage, "PREPARING");
+  await Order.updateOne(
+    { _id: order._id },
+    { $set: { "tracking.blockingIssues": 1 }, $inc: { revision: 1 } },
+  );
+  await tap(8011, "act G1");
+  assert.ok(!(await screen(8011)).buttons.includes("act G1"));
+  assert.equal((await Order.findById(order._id)).tracking.stage, "PREPARING");
+});
+test("upload requires a reply to the selected order, retains references and delivers original file bytes", async (t) => {
+  fakeCloudinary(t.mock);
+  await connect();
+  await link(admin, 8013);
+  const order = await createViaApi();
+  await Order.updateOne(
+    { _id: order._id },
+    { $push: { images: await localImage() } },
+  );
+  await command("/order " + order.orderNumber, privateChat(8013));
+  await tap(8013, "upload");
+  await tap(8013, "category Approved");
+  const s = await screen(8013);
+  assert.equal(s.prompt, "upload", JSON.stringify(calls));
+  handlers.getFile = () => ({
+    file_path: "documents/test.png",
+    file_size: png.length,
+  });
+  t.mock.method(axios, "get", async () => ({ data: png }));
+  const attach = async (reply) => {
+    await webhook({
+      message: {
+        ...privateChat(8013),
+        message_id: ++messageId,
+        reply_to_message: { message_id: reply },
+        document: {
+          file_id: "asset",
+          file_size: png.length,
+          mime_type: "image/png",
+        },
+      },
+    });
+    await runUpdateBatch();
+  };
+  await attach(s.messageId + 1);
+  assert.equal((await Order.findById(order._id)).images.length, 1);
+  await attach(s.messageId);
+  const current = await Order.findById(order._id);
+  assert.equal(
+    current.images.length,
+    2,
+    JSON.stringify(sent("sendMessage").at(-1)?.body),
+  );
+  assert.equal(current.images[1].category, "Approved");
+  assert.equal(
+    String(current.images[1].uploadedBy.userId),
+    String(admin.user._id),
+  );
+  assert.ok(current.images[0].key);
+  assert.ok(sent("sendMediaGroup").length);
+  await tap(8013, "file " + current.images[1]._id);
+  const blob = sent("sendDocument")[0].body.get("document");
+  assert.deepEqual(Buffer.from(await blob.arrayBuffer()), png);
+});
+function initData(id, age = 0) {
+  const p = new URLSearchParams({
+    auth_date: String(Math.floor(Date.now() / 1000) - age),
+    query_id: "sample",
+    user: JSON.stringify({ id }),
+  });
+  const key = createHmac("sha256", "WebAppData").update(TOKEN).digest();
+  const hash = createHmac("sha256", key)
+    .update([...p].map(([k, v]) => k + "=" + v).join("\n"))
+    .digest("hex");
+  p.set("hash", hash);
+  return p.toString();
+}
+test("signed Mini App draft commits once with two originals even if the courier throws; personal analytics and ownership agree", async (t) => {
+  fakeCloudinary(t.mock);
+  await connect();
+  await link(admin, 8014);
+  const auth = (req, data = initData(8014)) =>
+    req
+      .set("X-Telegram-Init", data)
+      .set("X-Organization-Id", String(LEGACY_ORGANIZATION_ID));
+  const me = () => supertest(app).get("/api/telegram-mini/me");
+  assert.equal((await auth(me(), initData(8014, 4000))).status, 401);
+  assert.equal(
+    (await auth(me(), initData(8014).replace("8014", "8015"))).status,
+    401,
+  );
+  assert.equal((await auth(me())).status, 200);
+  assert.equal(
+    (await auth(supertest(app).get("/api/settings/telegram"))).status,
+    403,
+  );
+  await command("/start", privateChat(8014));
+  await tap(8014, "draft");
+  const d = await TelegramDraft.findOne({ userId: admin.user._id });
+  const input = orderInput();
+  const saved = await auth(
+    supertest(app).post("/api/telegram-mini/draft/" + d._id),
+  )
+    .field("revision", "0")
+    .field("form", JSON.stringify(input))
+    .attach("image", png, "first.png")
+    .attach("image", png, "second.png");
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const { deliveryService } =
+    await import("../src/services/delivery/deliveryService.js");
+  const courier = t.mock.method(
+    deliveryService,
+    "createAutomatically",
+    async () => {
+      throw new Error("outage");
+    },
+  );
+  const submit = () =>
+    auth(supertest(app).post("/api/orders")).send({
+      ...input,
+      draftId: d._id,
+      draftRevision: saved.body.revision,
+    });
+  const [a, b] = await Promise.all([submit(), submit()]);
+  assert.ok(
+    [a, b].some((r) => r.status === 201),
+    JSON.stringify([a.body, b.body]),
+  );
+  const repeated = await submit();
+  assert.equal(repeated.status, 200, JSON.stringify(repeated.body));
+  assert.equal(await Order.countDocuments(), 1);
+  assert.equal(courier.mock.callCount(), 1);
+  const order = await Order.findById(repeated.body._id);
+  assert.equal(order.images.length, 2);
+  assert.equal(String(order.createdBy.userId), String(admin.user._id));
+  assert.equal(
+    await Order.countDocuments(
+      await queueFilter(limited.user, { queue: "mine" }),
+    ),
+    0,
+  );
+  await assert.rejects(
+    orderAccess(
+      { ...limited.user.toObject(), permissions: [P.orders.viewOwn] },
+      order._id,
+    ),
+  );
+  const data = await personalReport(admin.user, { period: "today" });
+  assert.equal(Object.fromEntries(data.rows)["Orders I created"], 1);
+  assert.equal(Object.fromEntries(data.rows)["Net sales"], "0 DA");
+  for (const format of ["xlsx", "pdf"])
+    assert.ok(
+      (await exportReport(admin.user, data, format)).buffer.length > 500,
+    );
+});
+test("scheduled callback reminders recheck the CRM outcome and run once; changed CRM orders refresh private cards", async () => {
+  await connect();
+  await link(admin, 8015);
+  const o = await createOrder(
+    orderInput(),
+    { userId: admin.user._id, name: "Admin" },
+    {
+      intake: {
+        acquisition: { channel: "LANDING_PAGE", landingPageName: "Test" },
+      },
+    },
+  );
+  await command("/order " + o.orderNumber, privateChat(8015));
+  await tap(8015, "act AB");
+  await tap(8015, "when 30");
+  const updated = await Order.findById(o._id);
+  assert.equal(updated.confirmation.status, "CALLBACK");
+  assert.equal(updated.status, "NEW");
+  assert.ok(updated.confirmationHold);
+  await Order.updateOne(
+    { _id: o._id },
+    { $set: { note: "Revised in CRM" }, $inc: { revision: 1 } },
+  );
+  await withOrganization(null, async () => {
+    calls = [];
+    await scanWorkspace();
+    await processWorkspaceTasks(telegramClient(TOKEN), new Date(), 100);
+    assert.ok(
+      sent("editMessageText").some((c) =>
+        c.body.text.includes("Revised in CRM"),
+      ),
+    );
+    const due = new Date(+updated.confirmation.callbackAt + 1000);
+    await processWorkspaceTasks(telegramClient(TOKEN), due);
+    await processWorkspaceTasks(telegramClient(TOKEN), due);
+    assert.equal(
+      sent("sendMessage").filter((c) => c.body.text.includes("Callback due"))
+        .length,
+      1,
+    );
+    assert.equal(
+      await TelegramTask.countDocuments({
+        type: "callback",
+        orderId: o._id,
+        done: true,
+      }),
+      1,
+    );
+  });
+});
+test("work sessions reserve different orders, show corresponding media and release on pause", async () => {
+  await connect();
+  await link(admin, 8016);
+  const other = await employee("artisttwo", designerPermissions, {
+    operationalRoles: ["DESIGNER"],
+  });
+  await link(other, 8017);
+  for (const n of [1, 2]) {
+    const o = await createViaApi();
+    await Order.updateOne(
+      { _id: o._id },
+      {
+        images: await Promise.all(
+          Array.from({ length: n }, () => localImage()),
+        ),
+      },
+    );
+  }
+  for (const id of [8016, 8017]) {
+    await command("/start", privateChat(id));
+    await tap(id, "work");
+    await tap(id, "begin waiting");
+    const s = await screen(id);
+    const o = await Order.findById(s.orderId);
+    assert.equal(
+      sent(o.images.length === 1 ? "sendPhoto" : "sendMediaGroup").length,
+      1,
+    );
+  }
+  assert.notEqual(
+    String((await screen(8016)).orderId),
+    String((await screen(8017)).orderId),
+  );
+  const second = await Order.findById((await screen(8017)).orderId);
+  await tap(8017, "pause");
+  assert.equal(
+    await TelegramLease.countDocuments({ userId: other.user._id }),
+    0,
+  );
+  await tap(8016, "act G1");
+  const next = await screen(8016);
+  assert.equal(next.state.done, 1);
+  assert.equal(String(next.orderId), String(second._id));
+  assert.equal(
+    sent(second.images.length === 1 ? "sendPhoto" : "sendMediaGroup").length,
+    1,
+  );
+  assert.match(
+    sent("sendMessage").at(-1).body.text,
+    new RegExp(second.orderNumber),
+  );
+});
+
+test("manager assignment, a critical issue and resolution use the same CRM records and permissions", async () => {
+  await connect();
+  await link(admin, 8018);
+  const designer = await employee("assignedartist", designerPermissions, {
+    operationalRoles: ["DESIGNER"],
+  });
+  await link(designer, 8019);
+  const order = await createViaApi();
+  const { IssueType, TrackingIssue } =
+    await import("../src/models/tracking.js");
+  const type = await IssueType.create({
+    label: "Missing QR link",
+    enabled: true,
+    defaultSeverity: "INFO",
+  });
+  await command("/order " + order.orderNumber, privateChat(8018));
+  await tap(8018, "team designerId");
+  await tap(8018, "assign designerId " + designer.user._id);
+  assert.equal(
+    String((await Order.findById(order._id)).tracking.designerId),
+    String(designer.user._id),
+  );
+  await command("/order " + order.orderNumber, privateChat(8019));
+  await tap(8019, "types");
+  await tap(8019, "type " + type._id);
+  await tap(8019, "severity CRITICAL");
+  await tap(8019, "submitIssue");
+  const issue = await TrackingIssue.findOne({
+    orderId: order._id,
+    status: "OPEN",
+  });
+  assert.equal(issue.blocking, true);
+  assert.equal(String(issue.reporter.userId), String(designer.user._id));
+  assert.ok(!(await screen(8019)).buttons.includes("act G1"));
+  await command("/order " + order.orderNumber, privateChat(8018));
+  await tap(8018, "issues");
+  await tap(8018, "issue " + issue._id);
+  await tap(8018, "resolve " + issue._id);
+  assert.equal((await TrackingIssue.findById(issue._id)).status, "RESOLVED");
+  assert.ok((await screen(8018)).buttons.includes("act G1"));
+  await User.updateOne(
+    { _id: designer.user._id },
+    { $set: { permissions: [] } },
+  );
+  const denied = await tap(8019, "card");
+  assert.equal(denied.edit, undefined);
+  assert.equal(sent("sendPhoto").length, 0);
+});
+
+test("quick entry only suggests recognized fields and takes prices from the CRM catalog", async () => {
+  const { suggestedOrder } =
+    await import("../../client/src/pages/telegramEntry.js");
+  const config = {
+    wilayas: [{ name: "Alger", _id: "a", active: true }],
+    products: [{ _id: "p", active: true, name: "Plaque 20×20", price: 3900 }],
+  };
+  const form = () => ({ customer: {}, location: {}, items: [], delivery: {} });
+  const result = suggestedOrder(
+    form(),
+    "Mohamed Benali\n0550123456\nAlger\nPlaque 20x20\n2 pièces\n1 DA\nمكتب",
+    config,
+  );
+  assert.equal(result.customer.phoneA, "0550123456");
+  assert.equal(result.location.wilayaId, "a");
+  assert.equal(result.items[0].quantity, 2);
+  assert.equal(result.items[0].unitPrice, 3900);
+  assert.equal(result.delivery.type, "STOP_DESK");
+  assert.deepEqual(suggestedOrder(form(), "Logo", config), form());
+});
+
+test("a group lookup stays redacted across status menus, stale refresh and Back", async () => {
+  await connect();
+  await link(admin, 8020);
+  const order = await createViaApi();
+  const as = { from: { id: 8020 } };
+  const summary = await command("/order " + order.orderNumber, as);
+  const menu = await press("s:" + order._id + ":" + order.revision, as);
+  const back = await press("b:" + order._id + ":" + order.revision, as);
+  const stale = await press("s:" + order._id + ":9999", as);
+  for (const message of [summary, menu.edit, back.edit, stale.edit]) {
+    assert.match(message.text, new RegExp(order.orderNumber));
+    assert.doesNotMatch(
+      JSON.stringify(message),
+      /0550000000|Mohamed|Copy Phone/,
+    );
+  }
 });

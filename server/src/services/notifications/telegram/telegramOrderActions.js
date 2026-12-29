@@ -1,6 +1,7 @@
 import { Order, Shipment } from "../../../models/index.js";
 import { DeliveryAgency } from "../../../models/delivery.js";
-import { NotificationOutbox } from "../../../models/telegram.js";
+import { loadSetting } from "./telegramSettings.js";
+import { TelegramLease, NotificationOutbox } from "../../../models/telegram.js";
 import { audit } from "../../../models/security.js";
 import {
   P,
@@ -18,6 +19,7 @@ import {
 } from "../../trackingService.js";
 import { supportsReadiness } from "../../delivery/deliveryProviderFactory.js";
 import { AppError } from "../../../errors.js";
+import { orderAccess } from "./telegramScope.js";
 import { cb, orderSummary, summaryKeyboard } from "./telegramOrderFormatter.js";
 import { PENDING_CONFIRMATION } from "../../../../../shared/confirmation.js";
 import {
@@ -41,18 +43,34 @@ export const ACTIONS = {
   GR: { label: "🟣 Ready to Ship", stage: "READY_TO_SHIP" },
   // Automated orders awaiting telephone confirmation (Orders (auto)).
   AC: { label: "✅ Confirmed by phone…", prompt: true },
-  AY: { label: "✅ Yes, I called and the customer confirmed", auto: "CONFIRMED" },
+  AY: {
+    label: "✅ Yes, I called and the customer confirmed",
+    auto: "CONFIRMED",
+  },
   AN: { label: "📵 No answer", auto: "NO_ANSWER" },
   AB: { label: "🔁 Callback requested", auto: "CALLBACK" },
   AX: { label: "🔴 Cancel order…", prompt: true },
   AZ: { label: "🔴 Yes, cancel this order", auto: "CANCELLED" },
 };
 export const AUTO_PROMPTS = {
-  AC: { text: "<b>Did you reach the customer by phone, and did the customer confirm this order?</b>", yes: "AY", no: "« Not yet" },
-  AX: { text: "<b>Cancel this order before confirmation?</b> No Purchase will be sent.", yes: "AZ", no: "« Keep order" },
+  AC: {
+    text: "<b>Did you reach the customer by phone, and did the customer confirm this order?</b>",
+    yes: "AY",
+    no: "« Not yet",
+  },
+  AX: {
+    text: "<b>Cancel this order before confirmation?</b> No Purchase will be sent.",
+    yes: "AZ",
+    no: "« Keep order",
+  },
 };
 export const autoPromptKeyboard = (order, code) => [
-  [{ text: ACTIONS[AUTO_PROMPTS[code].yes].label, callback_data: cb.action(order, AUTO_PROMPTS[code].yes) }],
+  [
+    {
+      text: ACTIONS[AUTO_PROMPTS[code].yes].label,
+      callback_data: cb.action(order, AUTO_PROMPTS[code].yes),
+    },
+  ],
   [{ text: AUTO_PROMPTS[code].no, callback_data: cb.statusMenu(order) }],
 ];
 
@@ -72,7 +90,12 @@ const STAGE_CODE = {
 export const actor = (user) => ({ userId: user._id, name: user.name });
 
 async function productionTargets(user, order, shipment) {
-  if (!eligible(order) || !order.tracking || !can(user, P.tracking.view))
+  if (
+    user.telegramTracking === false ||
+    !eligible(order) ||
+    !order.tracking ||
+    !can(user, P.tracking.view)
+  )
     return [];
   if (
     !(await Order.exists({
@@ -86,7 +109,7 @@ async function productionTargets(user, order, shipment) {
   if (targets.includes("READY_TO_SHIP")) {
     // Same readiness gate as the CRM order page.
     const agency = await DeliveryAgency.findById(order.delivery?.agencyId)
-      .select("integrationType apiProvider capabilities")
+      .select("integrationType apiProvider capabilities config.abex.states")
       .lean();
     const ready =
       supportsReadiness(agency, shipment) &&
@@ -101,7 +124,10 @@ export async function availableActions(user, order, shipment) {
   if (!user || order.deletedAt) return [];
   if (!orderBusinesses(order).every((b) => hasBusinessAccess(user, b)))
     return [];
-  if (order.confirmationHold) return autoActions(user, order);
+  if (order.confirmationHold)
+    return user.telegramAuto === false || !can(user, P.autoOrders.view)
+      ? []
+      : autoActions(user, order);
   const codes = [];
   if (
     can(user, P.orders.confirm) &&
@@ -171,6 +197,15 @@ export async function executeAction(user, orderId, revision, code) {
       "TELEGRAM_ORDER_UNAVAILABLE",
     );
   if (order.revision !== revision) throw new StaleActionError();
+  await orderAccess(user, orderId);
+  if (
+    await TelegramLease.exists({
+      orderId,
+      userId: { $ne: user._id },
+      expiresAt: { $gt: new Date() },
+    })
+  )
+    throw new AppError("Another employee is working on this order.", 409);
   const allowed = await availableActions(user, order, shipment);
   const permitted =
     code === "Y"
@@ -190,14 +225,35 @@ export async function executeAction(user, orderId, revision, code) {
   const who = actor(user);
   const from = order.status;
   if (action.auto === "CONFIRMED")
-    await confirmByPhone(user, order._id, { attested: true, revision }, "TELEGRAM");
+    await confirmByPhone(
+      user,
+      order._id,
+      { attested: true, revision },
+      "TELEGRAM",
+    );
   else if (action.auto === "CANCELLED")
-    await closeUnconfirmed(user, order._id, { status: "CANCELLED", revision }, "TELEGRAM");
+    await closeUnconfirmed(
+      user,
+      order._id,
+      { status: "CANCELLED", revision },
+      "TELEGRAM",
+    );
   else if (action.auto)
-    await recordContactOutcome(user, order._id, { status: action.auto, revision }, "TELEGRAM");
-  else if (action.status) await transition(order._id, action.status, who);
+    await recordContactOutcome(
+      user,
+      order._id,
+      { status: action.auto, revision },
+      "TELEGRAM",
+    );
+  else if (action.status)
+    await transition(order._id, action.status, who, undefined, {
+      expectedRevision: revision,
+    });
   else if (action.cancel)
-    await cancelOrder(order._id, who, { providerCancellationConfirmed: false });
+    await cancelOrder(order._id, who, {
+      providerCancellationConfirmed: false,
+      expectedRevision: revision,
+    });
   else if (action.stage)
     await moveStage(user, String(order._id), {
       targetStage: action.stage,
@@ -226,14 +282,18 @@ export async function refreshOrderMessages(
   client,
   order,
   shipment,
-  { except } = {},
+  { except, retryTransient = false } = {},
 ) {
   const jobs = await NotificationOutbox.find({
     orderId: order._id,
     "deliveries.summaryMessageId": { $exists: true },
   })
-    .select("deliveries.chatId deliveries.summaryMessageId")
+    .select(
+      "deliveries.chatId deliveries.summaryMessageId deliveries.destinationId destinationIds",
+    )
     .lean();
+  if (!jobs.length) return;
+  const setting = await loadSetting();
   const text = orderSummary(order, shipment);
   const keyboard = summaryKeyboard(
     order,
@@ -243,6 +303,18 @@ export async function refreshOrderMessages(
   for (const job of jobs)
     for (const d of job.deliveries) {
       if (!d.summaryMessageId) continue;
+      if (
+        setting &&
+        !setting.destinations.some(
+          (dest) =>
+            dest.enabled !== false &&
+            String(dest._id) === d.destinationId &&
+            dest.chatId === d.chatId &&
+            (job.destinationIds?.includes(d.destinationId) ||
+              dest.businessTypes.includes(order.businessType)),
+        )
+      )
+        continue;
       if (
         except &&
         String(except.chatId) === String(d.chatId) &&
@@ -256,6 +328,8 @@ export async function refreshOrderMessages(
           text,
           keyboard,
         })
-        .catch(() => {});
+        .catch((error) => {
+          if (retryTransient && error.retryable) throw error;
+        });
     }
 }

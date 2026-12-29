@@ -1,15 +1,12 @@
+import { suggestedOrder, saveDraft } from "./telegramEntry";
+import { can, P } from "../access";
+import { useDebounced } from "../api";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { hasBusinessAccess, useUser } from "../access";
 import { api, human, money, params, useApi, useConfig } from "../api";
-import {
-  ErrorBox,
-  Field,
-  Loading,
-  Modal,
-  ShippingError,
-} from "../components";
+import { ErrorBox, Field, Loading, Modal, ShippingError } from "../components";
 import { OptionalImagePreview } from "../MediaGallery";
 import { findAbexCommune } from "../../../shared/abexTerritories.js";
 import { useBusiness } from "../app/providers/BusinessContext";
@@ -103,7 +100,8 @@ function validAmount(value) {
   );
 }
 
-function OrderSection({ title, children }) {
+function OrderSection({ title, children, hidden }) {
+  if (hidden) return null;
   return (
     <section className="order-entry-section">
       <h2>{title}</h2>
@@ -186,7 +184,7 @@ function handleEntryKey(event) {
   input.blur();
 }
 
-export function OrderForm() {
+export function OrderForm({ mini }) {
   const { id } = useParams();
   const order = useApi(id ? "/orders/" + id : null, currentRequest);
   if (id && !order.data)
@@ -195,20 +193,71 @@ export function OrderForm() {
     ) : (
       <Loading />
     );
-  return <OrderEditor key={id || "new"} original={id ? order.data : null} />;
+  return (
+    <OrderEditor
+      mini={mini}
+      key={id || "new"}
+      original={id ? order.data : null}
+    />
+  );
 }
 
-function OrderEditor({ original }) {
+function SavedPreview({ id, image }) {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    let active = true,
+      url;
+    api("/order-media/" + id + "/" + image._id, { asBlob: true })
+      .then((blob) => {
+        if (active) {
+          url = URL.createObjectURL(blob);
+          setSrc(url);
+        }
+      })
+      .catch(() => {
+        if (active) setSrc("error");
+      });
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id, image._id]);
+  return src === "error" ? (
+    <small>Preview unavailable</small>
+  ) : src ? (
+    <img src={src} alt={image.category || "Reference"} />
+  ) : null;
+}
+function OrderEditor({ original, mini }) {
   const user = useUser();
   const navigate = useNavigate();
   const routeLocation = useLocation();
   const { business: context } = useBusiness();
   const { data: config } = useConfig();
-  const [form, setForm] = useState(() => initialForm(original, config));
+  const [form, setForm] = useState(
+    () =>
+      mini?.form ||
+      suggestedOrder(initialForm(original, config), mini?.suggestion, config),
+  );
   const [communeWilaya, setCommuneWilaya] = useState(form.location.wilayaId);
   const [keepSavedRate, setKeepSavedRate] = useState(Boolean(original));
   // Staged files: [{ key, file }], uploaded after the order is saved.
-  const [optionalImages, setOptionalImages] = useState([]);
+  const [optionalImages, setOptionalImages] = useState(mini?.images || []);
+  const [step, setStep] = useState(1);
+  const [result, setResult] = useState(null);
+  const [draftRevision, setDraftRevision] = useState(mini?.revision);
+  const [draftNotice, setDraftNotice] = useState("");
+  const query = useDebounced(form.customer.phoneA || form.customer.name);
+  const suggestions = useApi(
+    mini &&
+      !original &&
+      can(user, P.customers.view) &&
+      step === 1 &&
+      query.length >= 4
+      ? "/customers?" + params({ search: query, limit: 3 })
+      : null,
+    currentRequest,
+  );
   const stagedKey = useRef(0);
   const [imageError, setImageError] = useState("");
   const [itemError, setItemError] = useState("");
@@ -221,7 +270,9 @@ function OrderEditor({ original }) {
   const [summaryOpen, setSummaryOpen] = useState(false);
   const keyboardOpen = useKeyboardOpen();
   const saving = useRef(false);
-  const nextItemKey = useRef(form.items.length);
+  const nextItemKey = useRef(
+    Math.max(form.items.length, ...form.items.map((i) => Number(i._key) + 1)),
+  );
   const formRef = useRef(null);
   const summaryRef = useRef(null);
   const saveErrorRef = useRef(null);
@@ -462,7 +513,25 @@ function OrderEditor({ original }) {
     return errors;
   }
 
-  const errors = attempted ? validate() : {};
+  function stepErrors() {
+    const all = validate();
+    if (!mini || step === 3) return all;
+    return Object.fromEntries(
+      Object.entries(all).filter(([key]) =>
+        step === 1
+          ? [
+              "customerName",
+              "phoneA",
+              "phoneB",
+              "wilayaId",
+              "commune",
+              "address",
+            ].includes(key)
+          : /^(items|product-|quantity-|price-|sourceId)/.test(key),
+      ),
+    );
+  }
+  const errors = attempted ? stepErrors() : {};
   const invalidFields = Object.entries(errors);
 
   function focusField(name) {
@@ -487,7 +556,9 @@ function OrderEditor({ original }) {
     let free = remainingSlots;
     for (const file of files) {
       if (!imageTypes.includes(file.type))
-        problems.push(`${file.name}: only JPEG, PNG or WebP images are supported.`);
+        problems.push(
+          `${file.name}: only JPEG, PNG or WebP images are supported.`,
+        );
       else if (file.size > MAX_IMAGE_BYTES)
         problems.push(`${file.name}: larger than 5 MB.`);
       else if (
@@ -518,7 +589,6 @@ function OrderEditor({ original }) {
     setOptionalImages((current) => current.filter((item) => item.key !== key));
     setImageError("");
   }
-
   function courierFields(value, current = false) {
     return JSON.stringify({
       customer: [
@@ -567,6 +637,28 @@ function OrderEditor({ original }) {
     : original?.deliveryAgency?.integrationType === "API" &&
       !original?.deliveryAgency?.capabilities?.updateShipment;
 
+  async function persist() {
+    const d = await saveDraft(
+      api,
+      { ...mini, revision: draftRevision },
+      form,
+      optionalImages,
+    );
+    setDraftRevision(d.revision);
+    return d.revision;
+  }
+  async function keepDraft() {
+    setBusy(true);
+    setSaveError("");
+    try {
+      await persist();
+      setDraftNotice("Draft saved. Reopen New order in the bot to continue.");
+    } catch (error) {
+      setSaveError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save(confirmation) {
     if (saving.current) return;
     saving.current = true;
@@ -574,11 +666,14 @@ function OrderEditor({ original }) {
     setSaveError("");
     setSaveErrorInfo(null);
     try {
+      const draft =
+        mini && !id ? { draftId: mini.id, draftRevision: await persist() } : {};
       const order = await api(id ? `/orders/${id}` : "/orders", {
         method: id ? "PATCH" : "POST",
         body: {
           ...form,
           ...confirmation,
+          ...draft,
           delivery: { ...delivery, pickupHubId, pickupHubName },
           items: items.map(({ _key, ...item }) => ({
             ...item,
@@ -592,7 +687,7 @@ function OrderEditor({ original }) {
         },
       });
       let imageWarning = "";
-      if (optionalImages.length) {
+      if ((!mini || id) && optionalImages.length) {
         const { uploaded, failed } = await uploadStagedImages(
           order._id,
           order.revision,
@@ -612,9 +707,20 @@ function OrderEditor({ original }) {
             }).catch(() => {});
         }
       }
-      navigate(`/commercial/orders/${order._id}${routeLocation.state?.detailTab && routeLocation.state.detailTab !== "overview" ? "?tab=" + routeLocation.state.detailTab : ""}`, {
-        state: { ...routeLocation.state, shipmentSync: order.shipmentSync, imageWarning },
-      });
+      if (mini) {
+        setResult({ ...order, imageWarning });
+        return;
+      }
+      navigate(
+        `/commercial/orders/${order._id}${routeLocation.state?.detailTab && routeLocation.state.detailTab !== "overview" ? "?tab=" + routeLocation.state.detailTab : ""}`,
+        {
+          state: {
+            ...routeLocation.state,
+            shipmentSync: order.shipmentSync,
+            imageWarning,
+          },
+        },
+      );
     } catch (error) {
       // The form keeps everything that was entered. Only the message changes.
       setSaveError(error.message);
@@ -628,13 +734,20 @@ function OrderEditor({ original }) {
 
   function submit(event) {
     event.preventDefault();
-    if (saving.current) return;
+    if (saving.current || busy) return;
     setAttempted(true);
     setSaveError("");
     setSaveErrorInfo(null);
-    const [firstError] = Object.keys(validate());
+    const [firstError] = Object.keys(stepErrors());
     if (firstError) {
       requestAnimationFrame(() => focusField(firstError));
+      return;
+    }
+    if (mini && step < 3) {
+      setStep(step + 1);
+      setAttempted(false);
+      setDraftNotice("");
+      window.scrollTo(0, 0);
       return;
     }
     if (
@@ -662,14 +775,250 @@ function OrderEditor({ original }) {
       );
   }
 
+  const wilayaField = (
+    <>
+      <Field label="Wilaya *" error={errors.wilayaId}>
+        <select
+          name="wilayaId"
+          required
+          value={location.wilayaId}
+          onChange={(event) => updateRoute("wilayaId", event.target.value)}
+        >
+          <option value="">Choose a Wilaya</option>
+          {config.wilayas
+            .filter(
+              (wilaya) => wilaya.active || wilaya._id === location.wilayaId,
+            )
+            .map((wilaya) => (
+              <option key={wilaya._id} value={wilaya._id}>
+                {wilaya.name}
+              </option>
+            ))}
+        </select>
+      </Field>
+    </>
+  );
+  const communeField = (
+    <>
+      <Field
+        label="Commune *"
+        error={errors.commune}
+        hint={
+          location.commune &&
+          (!communeMatchesWilaya || (communes.length > 0 && !selectedCommune))
+            ? `Previous commune: ${location.commune}`
+            : undefined
+        }
+      >
+        {communes.length ? (
+          <select
+            name="commune"
+            required
+            value={selectedCommune?.name || ""}
+            onChange={(event) => setCommune(event.target.value)}
+          >
+            <option value="">Choose a commune</option>
+            {communes.map(({ name }) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            name="commune"
+            required
+            maxLength={150}
+            value={communeValue}
+            readOnly={communeLoading}
+            aria-busy={communeLoading}
+            placeholder={communeLoading ? "Loading communes…" : undefined}
+            enterKeyHint="next"
+            onChange={(event) => setCommune(event.target.value)}
+          />
+        )}
+      </Field>
+      {communeLoading && (
+        <small role="status" className="order-muted">
+          Loading ABEX communes…
+        </small>
+      )}
+      {communePath && !communeLoading && !communes.length && (
+        <Retry onRetry={communeCatalog.reload}>
+          {communeCatalog.error
+            ? "ABEX commune lookup is unavailable."
+            : "ABEX returned no communes for this route."}{" "}
+          You can enter the commune manually.
+        </Retry>
+      )}
+    </>
+  );
+  const addressField = (
+    <>
+      <Field label="Address *" error={errors.address}>
+        <input
+          name="address"
+          required
+          autoComplete="street-address"
+          enterKeyHint="next"
+          maxLength={500}
+          value={location.address}
+          onChange={(event) =>
+            set("location", { ...location, address: event.target.value })
+          }
+        />
+      </Field>
+    </>
+  );
+  const extras = (
+    <>
+      <Disclosure
+        label="Order note (optional)"
+        initiallyOpen={Boolean(original?.note)}
+      >
+        <Field label="Order note">
+          <textarea
+            rows={3}
+            maxLength={2000}
+            value={form.note || ""}
+            onChange={(event) => set("note", event.target.value)}
+          />
+        </Field>
+      </Disclosure>
+      <Disclosure
+        label="Reference images (optional)"
+        initiallyOpen={Boolean(mini || original?.images?.length)}
+      >
+        <Field
+          label="Order images"
+          hint={
+            mini
+              ? "JPEG, PNG or WebP · up to 6 images, 5 MB each"
+              : `JPEG, PNG or WebP, 5 MB each, up to ${MAX_ORDER_IMAGES} per order. You can add more in several selections; images upload after the order is saved.`
+          }
+          error={imageError}
+        >
+          <input
+            type="file"
+            multiple
+            accept={imageTypes.join(",")}
+            disabled={remainingSlots === 0}
+            onChange={chooseImages}
+          />
+        </Field>
+        <p className="note" aria-live="polite" data-testid="image-count">
+          {existingImages + optionalImages.length} of {MAX_ORDER_IMAGES} images
+          {existingImages > 0 &&
+            ` (${existingImages} saved, ${optionalImages.length} new)`}
+          {" · "}
+          {remainingSlots === 0
+            ? "no slots remaining"
+            : `${remainingSlots} ${remainingSlots === 1 ? "slot" : "slots"} remaining`}
+        </p>
+        <div className="tracking-image-strip">
+          {original?.images?.map((image, index) =>
+            mini ? (
+              <SavedPreview key={image._id} image={image} id={id} />
+            ) : (
+              <img
+                key={image._id}
+                src={`/api/order-media/${id}/${image._id}`}
+                alt={`Reference image ${index + 1}`}
+              />
+            ),
+          )}
+          {optionalImages.map(({ key, file }) => (
+            <span className="staged-image" key={key}>
+              <OptionalImagePreview file={file} />
+              <button
+                type="button"
+                className="staged-image-remove"
+                aria-label={`Remove ${file.name}`}
+                title={`Remove ${file.name}`}
+                onClick={() => removeStagedImage(key)}
+              >
+                <Trash2 size={14} aria-hidden="true" />
+              </button>
+            </span>
+          ))}
+        </div>
+        {optionalImages.length > 0 && (
+          <button
+            type="button"
+            className="text-link"
+            onClick={() => {
+              setOptionalImages([]);
+              setImageError("");
+            }}
+          >
+            Clear selected images
+          </button>
+        )}
+      </Disclosure>
+    </>
+  );
+  if (result)
+    return (
+      <section>
+        <div className="mini-artwork">
+          {optionalImages.map(({ file, key }) => (
+            <OptionalImagePreview key={key} file={file} />
+          ))}
+        </div>
+        <h1>Order {result.orderNumber} saved</h1>
+        {result.tracking && <p>Tracking · {result.tracking}</p>}
+        {result.shipmentSync?.success === false && (
+          <p>Check courier synchronization in the CRM.</p>
+        )}
+        {result.imageWarning && <p>{result.imageWarning}</p>}
+        <p>Return to Telegram to continue working.</p>
+      </section>
+    );
   return (
     <div className="order-entry">
-      <Link className="back-link" to={id ? `/commercial/orders/${id}${routeLocation.state?.detailTab ? "?tab=" + routeLocation.state.detailTab : ""}` : "/commercial/orders"} state={routeLocation.state}>
-        <ArrowLeft size={16} aria-hidden="true" />
-        Back to {id ? "order" : "orders"}
-      </Link>
+      {mini && (
+        <nav aria-label="Order steps">
+          {["Customer", "Products", "Review"].map((name, i) => (
+            <button
+              type="button"
+              key={name}
+              disabled={busy || i + 1 >= step}
+              aria-current={step === i + 1 ? "step" : undefined}
+              onClick={() => {
+                setStep(i + 1);
+                setAttempted(false);
+              }}
+            >
+              {i + 1} {name}
+            </button>
+          ))}
+        </nav>
+      )}
+      {mini?.suggestion && step === 1 && (
+        <details open>
+          <summary>Check customer message</summary>
+          <p dir="auto" style={{ whiteSpace: "pre-line" }}>
+            {mini.suggestion}
+          </p>
+        </details>
+      )}
+      {!mini && (
+        <Link
+          className="back-link"
+          to={
+            id
+              ? `/commercial/orders/${id}${routeLocation.state?.detailTab ? "?tab=" + routeLocation.state.detailTab : ""}`
+              : "/commercial/orders"
+          }
+          state={routeLocation.state}
+        >
+          <ArrowLeft size={16} aria-hidden="true" />
+          Back to {id ? "order" : "orders"}
+        </Link>
+      )}
       <h1>{id ? "Edit order" : "Create an order"}</h1>
       <form
+        data-step={mini ? step : undefined}
         ref={formRef}
         className="order-entry-form"
         noValidate
@@ -696,7 +1045,22 @@ function OrderEditor({ original }) {
               </ul>
             </div>
           )}
-          <OrderSection title="Customer">
+          <OrderSection title="Customer" hidden={mini && step !== 1}>
+            {suggestions.data?.items?.map((c) => (
+              <button
+                type="button"
+                key={c._id}
+                onClick={() =>
+                  set("customer", {
+                    name: c.name,
+                    phoneA: c.phoneA,
+                    phoneB: c.phoneB || "",
+                  })
+                }
+              >
+                {c.name} · {c.phoneA}
+              </button>
+            ))}
             <Field label="Customer name *" error={errors.customerName}>
               <input
                 name="customerName"
@@ -746,9 +1110,17 @@ function OrderEditor({ original }) {
                 />
               </Field>
             </Disclosure>
+            {mini && (
+              <>
+                {wilayaField}
+                {communeField}
+                {addressField}
+              </>
+            )}
           </OrderSection>
 
-          <OrderSection title="Products">
+          <OrderSection title="Products" hidden={mini && step !== 2}>
+            {mini && extras}
             <fieldset
               className="order-business"
               aria-describedby={
@@ -758,7 +1130,11 @@ function OrderEditor({ original }) {
               <legend>Business *</legend>
               <div className="order-business-options">
                 {businesses
-                  .filter((business) => hasBusinessAccess(user, business) && (original || context === "ALL" || context === business))
+                  .filter(
+                    (business) =>
+                      hasBusinessAccess(user, business) &&
+                      (original || context === "ALL" || context === business),
+                  )
                   .map((business) => (
                     <label key={business}>
                       <input
@@ -957,7 +1333,41 @@ function OrderEditor({ original }) {
             </Field>
           </OrderSection>
 
-          <OrderSection title="Delivery">
+          <OrderSection title="Delivery" hidden={mini && step !== 3}>
+            {mini && (
+              <>
+                <div className="mini-artwork">
+                  {original?.images.map((image) => (
+                    <SavedPreview key={image._id} id={id} image={image} />
+                  ))}
+                  {optionalImages.map(({ file, key }) => (
+                    <OptionalImagePreview key={key} file={file} />
+                  ))}
+                </div>
+                <strong>
+                  {customer.name} · {customer.phoneA}
+                </strong>
+                <p>
+                  {location.address} · {location.commune} ·{" "}
+                  {
+                    config.wilayas.find((w) => w._id === location.wilayaId)
+                      ?.name
+                  }
+                </p>
+                {items.map((i) => (
+                  <p key={i._key}>
+                    {
+                      catalog(i.business).find((p) => p._id === i.catalogItemId)
+                        ?.name
+                    }{" "}
+                    × {i.quantity} · {money(i.quantity * i.unitPrice)}
+                    <br />
+                    {i.specifications}
+                  </p>
+                ))}
+                <p>{form.note}</p>
+              </>
+            )}
             <Field
               label="Delivery agency *"
               error={errors.agencyId}
@@ -997,28 +1407,7 @@ function OrderEditor({ original }) {
                 Couldn’t load delivery agencies.
               </Retry>
             )}
-            <Field label="Wilaya *" error={errors.wilayaId}>
-              <select
-                name="wilayaId"
-                required
-                value={location.wilayaId}
-                onChange={(event) =>
-                  updateRoute("wilayaId", event.target.value)
-                }
-              >
-                <option value="">Choose a Wilaya</option>
-                {config.wilayas
-                  .filter(
-                    (wilaya) =>
-                      wilaya.active || wilaya._id === location.wilayaId,
-                  )
-                  .map((wilaya) => (
-                    <option key={wilaya._id} value={wilaya._id}>
-                      {wilaya.name}
-                    </option>
-                  ))}
-              </select>
-            </Field>
+            {!mini && wilayaField}
             <Field
               label="Delivery type"
               hint={
@@ -1036,58 +1425,7 @@ function OrderEditor({ original }) {
                 <option value="STOP_DESK">Stop desk</option>
               </select>
             </Field>
-            <Field
-              label="Commune *"
-              error={errors.commune}
-              hint={
-                location.commune &&
-                (!communeMatchesWilaya ||
-                  (communes.length > 0 && !selectedCommune))
-                  ? `Previous commune: ${location.commune}`
-                  : undefined
-              }
-            >
-              {communes.length ? (
-                <select
-                  name="commune"
-                  required
-                  value={selectedCommune?.name || ""}
-                  onChange={(event) => setCommune(event.target.value)}
-                >
-                  <option value="">Choose a commune</option>
-                  {communes.map(({ name }) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  name="commune"
-                  required
-                  maxLength={150}
-                  value={communeValue}
-                  readOnly={communeLoading}
-                  aria-busy={communeLoading}
-                  placeholder={communeLoading ? "Loading communes…" : undefined}
-                  enterKeyHint="next"
-                  onChange={(event) => setCommune(event.target.value)}
-                />
-              )}
-            </Field>
-            {communeLoading && (
-              <small role="status" className="order-muted">
-                Loading ABEX communes…
-              </small>
-            )}
-            {communePath && !communeLoading && !communes.length && (
-              <Retry onRetry={communeCatalog.reload}>
-                {communeCatalog.error
-                  ? "ABEX commune lookup is unavailable."
-                  : "ABEX returned no communes for this route."}{" "}
-                You can enter the commune manually.
-              </Retry>
-            )}
+            {(!mini || communePath) && communeField}
             {hubPath && (hubs.length > 0 || errors.pickupHubId) && (
               <Field
                 label="Pickup office *"
@@ -1118,7 +1456,9 @@ function OrderEditor({ original }) {
                   }
                 >
                   <option value="">
-                    {hubsLoading ? "Loading offices…" : "Choose a pickup office"}
+                    {hubsLoading
+                      ? "Loading offices…"
+                      : "Choose a pickup office"}
                   </option>
                   {hubs.map((hub) => (
                     <option key={hub.id} value={hub.id}>
@@ -1142,19 +1482,7 @@ function OrderEditor({ original }) {
                 the office is confirmed when the parcel is created.
               </Retry>
             )}
-            <Field label="Address *" error={errors.address}>
-              <input
-                name="address"
-                required
-                autoComplete="street-address"
-                enterKeyHint="next"
-                maxLength={500}
-                value={location.address}
-                onChange={(event) =>
-                  set("location", { ...location, address: event.target.value })
-                }
-              />
-            </Field>
+            {!mini && addressField}
             <Field
               label="Delivery cost (DA) *"
               error={errors.deliveryCost}
@@ -1223,7 +1551,7 @@ function OrderEditor({ original }) {
             )}
           </OrderSection>
 
-          <OrderSection title="Payment">
+          <OrderSection title="Payment" hidden={mini && step !== 3}>
             <Field label="Payment method">
               <select
                 value={payment.method}
@@ -1274,88 +1602,13 @@ function OrderEditor({ original }) {
                 <dd dir="ltr">{money(balance)}</dd>
               </div>
             </dl>
-            <Disclosure
-              label="Order note (optional)"
-              initiallyOpen={Boolean(original?.note)}
-            >
-              <Field label="Order note">
-                <textarea
-                  rows={3}
-                  maxLength={2000}
-                  value={form.note || ""}
-                  onChange={(event) => set("note", event.target.value)}
-                />
-              </Field>
-            </Disclosure>
-            <Disclosure
-              label="Reference images (optional)"
-              initiallyOpen={Boolean(original?.images?.length)}
-            >
-              <Field
-                label="Order images"
-                hint={`JPEG, PNG or WebP, 5 MB each, up to ${MAX_ORDER_IMAGES} per order. You can add more in several selections; images upload after the order is saved.`}
-                error={imageError}
-              >
-                <input
-                  type="file"
-                  multiple
-                  accept={imageTypes.join(",")}
-                  disabled={remainingSlots === 0}
-                  onChange={chooseImages}
-                />
-              </Field>
-              <p className="note" aria-live="polite" data-testid="image-count">
-                {existingImages + optionalImages.length} of {MAX_ORDER_IMAGES}{" "}
-                images
-                {existingImages > 0 &&
-                  ` (${existingImages} saved, ${optionalImages.length} new)`}
-                {" · "}
-                {remainingSlots === 0
-                  ? "no slots remaining"
-                  : `${remainingSlots} ${remainingSlots === 1 ? "slot" : "slots"} remaining`}
-              </p>
-              <div className="tracking-image-strip">
-                {original?.images?.map((image, index) => (
-                  <img
-                    key={image._id}
-                    src={`/api/order-media/${id}/${image._id}`}
-                    alt={`Reference image ${index + 1}`}
-                  />
-                ))}
-                {optionalImages.map(({ key, file }) => (
-                  <span className="staged-image" key={key}>
-                    <OptionalImagePreview file={file} />
-                    <button
-                      type="button"
-                      className="staged-image-remove"
-                      aria-label={`Remove ${file.name}`}
-                      title={`Remove ${file.name}`}
-                      onClick={() => removeStagedImage(key)}
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-              {optionalImages.length > 0 && (
-                <button
-                  type="button"
-                  className="text-link"
-                  onClick={() => {
-                    setOptionalImages([]);
-                    setImageError("");
-                  }}
-                >
-                  Clear selected images
-                </button>
-              )}
-            </Disclosure>
+            {!mini && extras}
           </OrderSection>
         </fieldset>
         <aside
           ref={summaryRef}
           className="order-entry-summary"
-          data-expanded={summaryOpen}
+          data-expanded={mini ? step === 3 : summaryOpen}
           data-save-error={Boolean(saveError && !editDialog)}
           aria-label="Order summary"
         >
@@ -1401,7 +1654,13 @@ function OrderEditor({ original }) {
               )}
             </div>
           )}
+          {draftNotice && <p role="status">{draftNotice}</p>}
           <div className="order-entry-actions">
+            {mini && !id && (
+              <button type="button" disabled={busy} onClick={keepDraft}>
+                Save draft
+              </button>
+            )}
             <button
               className="order-summary-toggle"
               type="button"
@@ -1416,7 +1675,13 @@ function OrderEditor({ original }) {
               <ChevronDown size={16} aria-hidden="true" />
             </button>
             <button className="primary" type="submit" disabled={busy}>
-              {busy ? "Saving…" : id ? "Save changes" : "Create order"}
+              {busy
+                ? "Saving…"
+                : mini && step < 3
+                  ? "Continue"
+                  : id
+                    ? "Save changes"
+                    : "Create order"}
             </button>
           </div>
         </aside>

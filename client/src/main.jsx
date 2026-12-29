@@ -262,11 +262,12 @@ function App() {
     </OrganizationContext.Provider>
   );
 }
+const TelegramMini = React.lazy(()=>import("./pages/TelegramMini"));
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <BrowserRouter>
       <ErrorBoundary>
-        <App />
+        {window.location.pathname.startsWith("/telegram/")?<React.Suspense fallback={null}><TelegramMini/></React.Suspense>:<App />}
       </ErrorBoundary>
     </BrowserRouter>
   </React.StrictMode>,

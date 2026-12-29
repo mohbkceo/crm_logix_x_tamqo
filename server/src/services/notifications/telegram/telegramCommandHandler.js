@@ -3,7 +3,7 @@ import { NotificationOutbox } from "../../../models/telegram.js";
 import { AppError } from "../../../errors.js";
 import {
   escapeHtml,
-  orderSummary,
+  groupLookup,
   summaryKeyboard,
 } from "./telegramOrderFormatter.js";
 import {
@@ -20,6 +20,7 @@ import {
 } from "./telegramLinking.js";
 import { BOT_COMMANDS } from "./telegramSettings.js";
 
+import { startWorkspace } from "./telegramWorkspace.js";
 const LINK_HELP =
   "Link your CRM account first: open <b>CRM → Settings → Telegram</b>, press <b>Link my Telegram</b>, then send <code>/link CODE</code> to this bot in a private chat.";
 
@@ -136,6 +137,14 @@ export async function handleCommand(
   }
   if (name === "chatid") return reply(chatIdText(message));
   if (name === "help") return reply(helpText());
+  if (
+    name === "start" &&
+    privateChat &&
+    String(message.chat.id) === String(message.from?.id)
+  ) {
+    const user = await resolveTelegramUser(message.from);
+    if (user) return startWorkspace(user, client, message.chat.id);
+  }
   if (name === "start")
     return reply(
       [
@@ -158,6 +167,7 @@ export async function handleCommand(
       const user = await consumeLinkCode(args, message.from);
       return reply(
         `✅ Linked to CRM user <b>${escapeHtml(user.name)}</b>. You can now use order commands and buttons.`,
+        [[{ text: "🏠 Home", callback_data: "home" }]],
       );
     } catch (error) {
       return reply(
@@ -198,14 +208,19 @@ export async function handleCommand(
         return reply(
           `No accessible order matches <code>${escapeHtml(args.slice(0, 80))}</code>.`,
         );
-      const { order, shipment, contact } = await loadOrder(id);
+      if (privateChat && String(message.chat.id) === String(message.from.id))
+        return await startWorkspace(user, client, message.chat.id, id);
+      const { order, shipment } = await loadOrder(id);
+      // A lookup may originate in an unconfigured group. Keep customer and
+      // contact details in the linked employee's private order view.
+      const summary = { ...order, customer: { name: "—" } };
       return reply(
-        orderSummary(order, shipment, { title: "📦 ORDER" }),
-        summaryKeyboard(order, shipment, contact),
+        groupLookup(summary, shipment),
+        summaryKeyboard(summary, shipment),
       );
     }
     const code = LIST_BY_COMMAND[name];
-    const page = await renderList(user, code, 1, now);
+    const page = await renderList(user, code, 1, now, privateChat);
     return reply(page.text, page.keyboard);
   } catch (error) {
     if (error instanceof AppError && error.status === 403)

@@ -175,6 +175,35 @@ export function telegramClient(token) {
   }
   const thread = (id) => (id ? { message_thread_id: id } : {});
   return {
+    async download(fileId, limit) {
+      const result = await call("getFile", { file_id: fileId });
+      if (
+        !/^[a-zA-Z0-9_/-]+\.[a-zA-Z0-9]+$/.test(result.file_path) ||
+        result.file_size > limit
+      )
+        throw new TelegramError({
+          code: "INVALID_FILE",
+          message: "Choose an image up to 5 MB.",
+        });
+      try {
+        const res = await axios.get(
+          `${API}/file/bot${token}/${result.file_path}`,
+          {
+            responseType: "arraybuffer",
+            maxContentLength: limit,
+            maxRedirects: 0,
+            timeout: TIMEOUT_MS,
+          },
+        );
+        return Buffer.from(res.data);
+      } catch (error) {
+        throw classifyTelegramFailure(error);
+      }
+    },
+    sendDocument: ({ chatId, file }) =>
+      multipart("sendDocument", { chat_id: chatId, protect_content: true }, [
+        { field: "document", ...file },
+      ]),
     getMe: () => call("getMe"),
     getChat: (chatId) => call("getChat", { chat_id: chatId }),
     getWebhookInfo: () => call("getWebhookInfo"),

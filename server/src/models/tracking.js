@@ -44,6 +44,7 @@ export const imageSchema = new Schema({
   size: Number,
   width: Number,
   height: Number,
+  category: { type: String, enum: ["Reference", "Draft", "Approved", "Production", "Issue"] },
   uploadedBy: actorSchema,
   uploadedAt: Date,
 });
@@ -103,6 +104,7 @@ const issueSchema = new Schema(
   { timestamps: true, optimisticConcurrency: true },
 );
 issueSchema.plugin(tenantScoped);
+issueSchema.index({updatedAt:1});
 issueSchema.index({ orderId: 1, requestId: 1 }, { unique: true });
 issueSchema.index({ orderId: 1, status: 1, createdAt: -1 });
 issueSchema.index({ "attachments.public_id": 1 }, { sparse: true });
@@ -119,6 +121,7 @@ const eventSchema = new Schema({
   data: Schema.Types.Mixed,
 });
 eventSchema.plugin(tenantScoped);
+eventSchema.index({"actor.userId":1,at:-1});
 eventSchema.index({ orderId: 1, revision: 1 }, { unique: true });
 export const TrackingEvent = mongoose.model("TrackingEvent", eventSchema);
 export const TrackingSetting = mongoose.model(
