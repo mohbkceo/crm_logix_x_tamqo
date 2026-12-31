@@ -80,7 +80,9 @@ catalogItemSchema.index({ organizationId: 1, sku: 1 }, { unique: true, partialFi
 const SHIPPED = ["PHYSICAL", "CUSTOMIZED"];
 catalogItemSchema.pre("validate", function applyTypeRules() {
   const type = this.productType;
-  const shipped = SHIPPED.includes(type) || (type === "BUNDLE" && this.fulfillment?.requiresShipping !== false);
+  const shipped = SHIPPED.includes(type)
+    || (type === "BUNDLE" && this.fulfillment?.requiresShipping !== false)
+    || (type === "SUBSCRIPTION" && this.fulfillment?.requiresShipping === true);
   this.fulfillment = {
     requiresShipping: shipped,
     requiresProduction: type === "CUSTOMIZED" ? this.fulfillment?.requiresProduction !== false : Boolean(this.fulfillment?.requiresProduction && shipped),

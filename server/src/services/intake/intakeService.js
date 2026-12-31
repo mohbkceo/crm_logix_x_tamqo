@@ -337,6 +337,8 @@ async function createIntakeOrderInOrganization(found, rawBody, idempotencyKey, {
   const intake = {
     hold: !paid,
     noDelivery: Boolean(external) && !ships && !wilaya,
+    // Keep the page's fulfillment choice when the order service reloads the catalog.
+    subscriptionShipping: external ? plan.lines.map((line) => ships && line.ships) : undefined,
     currency: external?.currency,
     assignee: external?.confirmationAssignee?.userId ? external.confirmationAssignee : undefined,
     acquisition: {

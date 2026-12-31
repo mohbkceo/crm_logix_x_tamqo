@@ -696,3 +696,83 @@ test("connections made in Meta settings are listed with their identity and keep 
   assert.ok(await runUnscoped(() => MetaWorkspace.exists({ "pages._id": page.id, "pages.managedBy": "EXTERNAL" })));
   assert.ok((await runUnscoped(() => OrderEvent.countDocuments())) > 0);
 });
+
+test("subscription cards: page delivery controls config, prompt, quotes and the saved order independently of activation", async () => {
+  const plan = ok(await owner.post("/api/org/catalog").send({
+    brandCode: "ORBITAL", productType: "SUBSCRIPTION", name: "Annual card plan", subscription: { durationDays: 365 }, price: 2500,
+  }), 201);
+  assert.equal(plan.fulfillment.requiresShipping, false);
+  const product = { catalogItemId: plan._id, key: "card-plan" };
+  const items = [{ key: product.key, quantity: 1 }];
+  const page = await connect("Cards", "https://orbital.example.test/lp/cards", { objective: "SUBSCRIPTION" }, {
+    products: [product], shipping: shipping(), checkoutOwner: "ERP",
+  });
+  const config = async () => ok(await signed(page, "GET", "/config"));
+  const prompt = async () => ok(await owner.get(`/api/landing-pages/${page.id}/external/prompt`)).generated;
+  assert.equal((await config()).shipping.enabled, false);
+  assert.match(await prompt(), /Do not ask for an address/);
+  assert.equal((await signed(page, "GET", "/shipping/wilayas")).body.code, "NOT_AVAILABLE");
+  await save(page, { commerce: { products: [{ ...product, subscriptionShipping: true }] } });
+  const current = await config();
+  assert.equal(current.live, false);
+  assert.equal(current.shipping.enabled, true);
+  assert.equal(current.products[0].requiresShipping, true);
+  assert.equal(current.products[0].durationDays, 365);
+  const generated = await prompt();
+  for (const path of ["shipping.wilayaCode", "shipping.commune", "shipping.method"]) {
+    assert.ok(current.fields.some((f) => f.path === path && f.required), path);
+    assert.ok(generated.includes(path), path);
+  }
+  for (const path of ["/shipping/wilayas", "/communes", "/shipping/rates", "/shipping/quote", "/subscriptions/activated"])
+    assert.ok(generated.includes(path), path);
+  assert.doesNotMatch(generated, /Do not ask for an address/);
+  const docs = ok(await owner.get(`/api/landing-pages/${page.id}/external/docs`));
+  assert.ok(docs.endpoints.find((e) => e.id === "subscriptionActivated").request.reference);
+  const example = docs.endpoints.find((e) => e.id === "createOrder").request;
+  assert.ok(example.shipping.wilayaCode && example.shipping.commune);
+  ok(await signed(page, "POST", "/test/orders", { ...example, type: "ORDER" }));
+  const missing = await signed(page, "POST", "/orders/validate", { items, customer });
+  assert.equal(missing.status, 422);
+  assert.deepEqual(missing.body.details.map((d) => d.path).sort(), ["shipping.commune", "shipping.wilayaCode"]);
+  assert.equal((await signed(page, "POST", "/orders/validate", { items, customer, shipping: { ...home16, commune: "" } })).status, 422);
+  const quote = ok(await signed(page, "POST", "/checkout/quote", { items, shipping: home16 }));
+  assert.equal(quote.total, 3100);
+  assert.equal(quote.shipping.fee, 600);
+  const orderBody = { items, customer, shipping: home16, expected: { total: 3100, shipping: 600 } };
+  await activate(page);
+  const receipt = ok(await signed(page, "POST", "/orders", orderBody, { idem: randomUUID() }), 201);
+  const order = await inOrg(() => Order.findOne({ orderNumber: receipt.reference }).lean());
+  assert.equal(order.confirmationHold, true);
+  assert.equal(order.requiresShipping, true);
+  assert.equal(order.location.commune, home16.commune);
+  assert.equal(order.deliveryCharged, 600);
+  assert.equal(order.items[0].type, "PLAN");
+  assert.equal(order.items[0].durationDays, 365);
+  assert.equal(order.items[0].requiresShipping, true);
+  const activation = { reference: receipt.reference, subscriptionId: "PLAN-365" };
+  assert.equal((await signed(page, "POST", "/subscriptions/activated", activation)).status, 409);
+  ok(await owner.post(`/api/auto-orders/${order._id}/confirm`).send({ revision: order.revision, attested: true }));
+  assert.equal(ok(await signed(page, "POST", "/subscriptions/activated", activation)).created, true);
+  const activated = await inOrg(() => Order.findById(order._id).lean());
+  assert.equal(activated.requiresShipping, true);
+  assert.equal(activated.status, "CONFIRMED");
+  assert.equal(ok(await owner.get(`/api/org/catalog/${plan._id}`)).fulfillment.requiresShipping, false);
+
+  // Inherit a shipped catalog default, or opt out for this page alone.
+  const patch = async (fulfillment) => ok(await owner.patch(`/api/org/catalog/${plan._id}`).send({ fulfillment }));
+  await patch({ requiresShipping: true });
+  assert.equal((await patch({ requiresProduction: false })).fulfillment.requiresShipping, true);
+  await save(page, { commerce: { products: [{ ...product, subscriptionShipping: null }] } });
+  assert.equal((await config()).shipping.enabled, true);
+  await save(page, { commerce: { shipping: shipping({ enabled: false }) } });
+  assert.equal((await config()).shipping.enabled, false);
+  await save(page, { commerce: { shipping: shipping(), products: [{ ...product, subscriptionShipping: false }] } });
+  assert.equal((await config()).shipping.enabled, false);
+  assert.match(await prompt(), /Do not ask for an address/);
+  const digital = ok(await signed(page, "POST", "/orders", { items, customer }, { idem: randomUUID() }), 201);
+  const saved = await inOrg(() => Order.findOne({ orderNumber: digital.reference }).lean());
+  assert.equal(saved.requiresShipping, false);
+  assert.equal(saved.items[0].requiresShipping, false);
+  assert.equal(saved.deliveryCharged, 0);
+  await save(page, { commerce: { products: [{ catalogItemId: lamp._id, subscriptionShipping: false }] } }, 400);
+});

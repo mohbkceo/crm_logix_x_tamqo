@@ -46,7 +46,7 @@ const text = (value) => (value === null || value === undefined ? "" : String(val
 export function newProduct(item, products) {
   return {
     key: integrationKey(item.name, products.map((p) => p.key)),
-    catalogItemId: String(item._id), variantId: "", label: "", description: "", images: [], unitPrice: "", minQuantity: "", maxQuantity: "", active: true, shopifyVariantId: "",
+    catalogItemId: String(item._id), subscriptionShipping: null, variantId: "", label: "", description: "", images: [], unitPrice: "", minQuantity: "", maxQuantity: "", active: true, shopifyVariantId: "",
   };
 }
 export const readCommerce = ({ page, record }) => {
@@ -54,7 +54,7 @@ export const readCommerce = ({ page, record }) => {
   const s = ext.shipping || {};
   return {
     products: record.products.map((p) => ({
-      key: p.key, catalogItemId: String(p.catalogItemId), variantId: text(p.variantId), label: p.label || "", description: p.description || "", images: p.images || [],
+      key: p.key, catalogItemId: String(p.catalogItemId), subscriptionShipping: p.subscriptionShipping ?? null, variantId: text(p.variantId), label: p.label || "", description: p.description || "", images: p.images || [],
       unitPrice: text(p.unitPrice), minQuantity: text(p.minQuantity), maxQuantity: text(p.maxQuantity), active: p.active !== false, shopifyVariantId: p.shopifyVariantId || "",
     })),
     checkoutOwner: ext.checkoutOwner || "ERP", pricingOwner: ext.pricingOwner || "ERP",
@@ -105,7 +105,7 @@ export function commerceProblems(c, { required = false } = {}) {
 }
 export const commercePatch = (c) => ({
   products: c.products.map((p) => ({
-    key: p.key, catalogItemId: p.catalogItemId, variantId: p.variantId || null, label: p.label.trim(), description: p.description.trim(),
+    key: p.key, catalogItemId: p.catalogItemId, subscriptionShipping: p.subscriptionShipping ?? null, variantId: p.variantId || null, label: p.label.trim(), description: p.description.trim(),
     images: p.images, unitPrice: toNumber(p.unitPrice), minQuantity: toNumber(p.minQuantity), maxQuantity: toNumber(p.maxQuantity), active: p.active, shopifyVariantId: p.shopifyVariantId.trim(),
   })),
   checkoutOwner: c.checkoutOwner, pricingOwner: c.pricingOwner,
@@ -117,7 +117,10 @@ export const commercePatch = (c) => ({
   routing: { ...c.routing, sourceId: c.routing.sourceId || null, assigneeId: c.routing.assigneeId || null },
 });
 // Shipping settings are irrelevant when nothing selected can be shipped.
-export const shipsAnything = (c, catalog) => c.products.some((p) => catalog.find((i) => String(i._id) === p.catalogItemId)?.requiresShipping);
+export const shipsAnything = (c, catalog) => c.products.some((p) => {
+  const item = catalog.find((i) => String(i._id) === p.catalogItemId);
+  return p.active !== false && item && (p.subscriptionShipping ?? item.requiresShipping);
+});
 export const referencePrice = (item, variantId) => item?.variants.find((v) => String(v._id) === variantId)?.price ?? item?.price ?? null;
 
 // ---------------------------------------------------------------------------

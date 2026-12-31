@@ -77,6 +77,8 @@ r.patch("/:id", manage, async (req, res) => {
   // Brand and product type define how historical orders were fulfilled.
   assert(!data.brandCode || data.brandCode === item.brandCode, "The brand of a catalog item cannot change.");
   assert(!data.productType || data.productType === item.productType, "The product type of a catalog item cannot change.");
+  // A partial fulfillment edit must preserve the other fulfillment flag.
+  if (data.fulfillment) data.fulfillment = { ...item.toObject().fulfillment, ...data.fulfillment };
   Object.assign(item, data, { updatedBy: req.actor });
   await item.save();
   // Orders keep their own snapshot: catalog changes never alter history.

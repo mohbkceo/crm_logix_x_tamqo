@@ -42,6 +42,8 @@
 .xl-products { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--p-border-secondary); border-radius: var(--p-radius); }
 .xl-products > li + li { border-top: 1px solid var(--p-border-secondary); }
 .xl-product { display: grid; grid-template-columns: 40px minmax(0, 1fr) 150px auto; gap: var(--p-space-3); align-items: center; padding: var(--p-space-3); }
+.xl-subscription-delivery { display: flex; align-items: center; flex-wrap: wrap; gap: var(--p-space-2); padding: 0 var(--p-space-3) var(--p-space-3); }
+.xl-subscription-delivery select { width: auto; max-width: 100%; }
 .xl-product.off { color: var(--p-text-secondary); }
 .xl-product > img, .xl-thumb { width: 40px; height: 40px; border-radius: var(--p-radius-sm); object-fit: cover; background: var(--p-surface-tertiary); display: grid; place-items: center; color: var(--p-text-secondary); }
 .xl-product code { font-size: var(--p-text-sm); color: var(--p-text-secondary); }

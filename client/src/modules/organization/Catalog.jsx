@@ -33,7 +33,10 @@ export function CatalogItems() {
         sku: item.sku || undefined,
         price: Number(item.price),
         ...(item.costPrice !== "" && item.costPrice != null ? { costPrice: Number(item.costPrice) } : {}),
-        ...(t === "SUBSCRIPTION" ? { subscription: { durationDays: Number(item.subscription.durationDays), renewable: Boolean(item.subscription.renewable) } } : {}),
+        ...(t === "SUBSCRIPTION" ? {
+          subscription: { durationDays: Number(item.subscription.durationDays), renewable: Boolean(item.subscription.renewable) },
+          fulfillment: { requiresShipping: Boolean(item.fulfillment?.requiresShipping) },
+        } : {}),
         ...(["PHYSICAL", "CUSTOMIZED"].includes(t) ? { inventory: { tracked: Boolean(item.inventory?.tracked), quantity: Number(item.inventory?.quantity || 0) } } : {}),
         active: item.active,
       };
@@ -102,7 +105,14 @@ export function CatalogItems() {
                 {editing.inventory?.tracked && <Field label="Quantity in stock"><input type="number" value={editing.inventory.quantity || 0} onChange={(e) => setEditing({ ...editing, inventory: { ...editing.inventory, quantity: e.target.value } })} /></Field>}
               </div>
             )}
-            {["DIGITAL", "SERVICE", "SUBSCRIPTION"].includes(editing.productType) && <p className="note">No shipping address or courier is required for this item.</p>}
+            {editing.productType === "SUBSCRIPTION" && (
+              <label className="check-row">
+                <input type="checkbox" checked={Boolean(editing.fulfillment?.requiresShipping)}
+                  onChange={(e) => setEditing({ ...editing, fulfillment: { ...editing.fulfillment, requiresShipping: e.target.checked } })} />
+                <span>Ship a physical item with this subscription <small className="muted">For example, an activation card. External pages can override this default.</small></span>
+              </label>
+            )}
+            {["DIGITAL", "SERVICE"].includes(editing.productType) && <p className="note">No shipping address or courier is required for this item.</p>}
             <label className="check-row"><input type="checkbox" checked={editing.active} onChange={(e) => setEditing({ ...editing, active: e.target.checked })} /><span>Available for new orders</span></label>
             <button className="primary" disabled={busy}>Save item</button>
           </form>

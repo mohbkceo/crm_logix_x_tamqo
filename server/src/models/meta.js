@@ -45,6 +45,8 @@ const productMappingSchema = new Schema(
     // External landing pages only. Absent values keep the historical
     // behaviour: active, 1 to 100 units, catalog name and description.
     variantId: Schema.Types.ObjectId,
+    // Omitted on existing pages and when inheriting the catalog default.
+    subscriptionShipping: Boolean,
     description: { type: String, maxlength: 500 },
     images: { type: [String], default: undefined },
     minQuantity: { type: Number, min: 1 },

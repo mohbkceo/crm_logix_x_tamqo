@@ -194,7 +194,11 @@ export async function generatePrompt(ctx) {
       "Payment, order status, delivery and subscription activation are separate facts. Report each one only when it really happens.",
       settings.checkoutOwner === "HYBRID" && "Never send the same order to both `/orders` and `/orders/sync`.",
     ]);
-  if (capabilities.subscriptions) list(["Keep the existing activation logic. When your server activates a subscription, report it with `POST /subscriptions/activated`."]);
+  if (capabilities.subscriptions) list([
+    "Keep the existing activation logic. When your server activates a subscription, report it with `POST /subscriptions/activated`.",
+    capabilities.orders && "For ERP orders, save the returned `reference` and use it to report activation after phone confirmation. Shipping, payment and activation are separate.",
+    capabilities.sync && "For synchronized online orders, use the same `externalOrderId` to report activation.",
+  ]);
 
   add("## Form", "", "| Field | Path | Type | Required |", "|---|---|---|---|", ...formFields(ctx).map((f) => `| ${inline(f.label).replace(/\|/g, "/")} | \`${f.path}\` | ${f.type}${f.options ? `: ${f.options.map(inline).join(", ").replace(/\|/g, "/")}` : ""} | ${f.required ? "Yes" : "No"} |`));
   add("On HTTP 422, `details` lists every problem with its `path` and `message`. Show each message next to its field, in the language of the page, and keep what the customer typed.");
@@ -203,7 +207,15 @@ export async function generatePrompt(ctx) {
   if (capabilities.shipping) {
     const free = freeShippingRule(settings);
     add(`Methods: ${["home", "desk"].filter((m) => settings.shipping[m] !== false).map((m) => (m === "home" ? "home delivery (`home`)" : "courier office (`desk`)")).join(" and ")}. ${settings.shipping.wilayas?.length ? `Served wilayas: ${settings.shipping.wilayas.join(", ")}.` : "All wilayas served by the courier."} ${free ? (free.mode === "ALWAYS" ? "Delivery is always free." : `Delivery is free from ${free.minimum} ${ctx.currency}.`) : ""}`.trim());
-    add("Load wilayas, fees and communes from the API. Each method has one of these states, and they must not look the same:");
+    list([
+      "Use each selected product's `requiresShipping` from `GET /config`. For a digital-only cart, hide the delivery fields and omit `shipping`.",
+      ctx.products.some((p) => p.available && p.type === "SUBSCRIPTION" && p.requiresShipping) && "This page ships a subscription. Preserve the duration and activation flow. Update any frontend and server checks that reject shipping, extra address fields or nonzero delivery fees.",
+      "For a shipped cart require Wilaya (الولاية), Commune (البلدية) and delivery method. Load `GET /shipping/wilayas` and use the two-digit code as `shipping.wilayaCode`. Offer only available methods for that wilaya.",
+      "When the wilaya or method changes, clear the old commune and pickup office. Load `GET /shipping/wilayas/:code/communes?method=<method>` using the selected code and method. Send the selected name as `shipping.commune` and the method as `shipping.method`.",
+      "Load fees with `GET /shipping/rates/:wilayaCode` or `POST /shipping/quote` with the cart. Keep the address fields even for free shipping.",
+      has("checkoutQuote") && "Recalculate `POST /checkout/quote` with items and shipping (wilayaCode and method) before submission. Show subtotal, delivery fee and total. If totalIsFinal is false, explain that the fee is pending confirmation.",
+    ]);
+    add("Display each delivery state distinctly:");
     list(Object.entries(DELIVERY_STATES).map(([k, v]) => `${k}: ${v}`));
     if (capabilities.desks) list(["When the customer chooses `desk`, list the offices of the commune with `GET /shipping/desks/:wilayaCode` and send the chosen `shipping.deskId`. If that call fails, let the customer continue without choosing an office."]);
   } else add("Nothing is shipped by the ERP for this page. Do not ask for an address and do not send `shipping`.");
@@ -247,7 +259,7 @@ export async function generatePrompt(ctx) {
   list([
     "`GET /health` returns ok: true when the address, page ID, secret, clock and signature are right.",
     "`POST /test/orders` runs the full validation and shows what an order would trigger. It creates nothing, notifies nobody and sends nothing to Meta. Use it for every automated and manual test.",
-    "`live: false` in `/health` means that the user has not activated the page yet: `/orders` answers 403 INTAKE_DISABLED. This is expected before launch.",
+    "Keep the landing page visible when `live: false`. Allow configuration and preview, disable real submissions, and explain the status to the operator. Never turn a customer submission into a simulated order.",
     "Never test with a real order, payment or customer.",
   ]);
   add("## Acceptance criteria");
