@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { withOrganization } from "../../../core/tenancy/context.js";
-import { regions } from "../../../services/landing/regions.js";
+import { regionsFor } from "../../../data/algeria.js";
+import { Wilaya } from "../../../models/index.js";
 import { API_PATH, API_VERSION, applicableEndpoints, endpointById, ERRORS, SIGNATURE_WINDOW_S } from "../../../services/intake/intakeContract.js";
 import { priceRequest } from "../../../services/intake/intakePricing.js";
 import { apiBaseUrl, apiOrigin, deliveryTable } from "./context.js";
@@ -26,7 +27,7 @@ export async function exampleRequests(ctx) {
   const usable = (w) => ["home", "desk"].find((m) => w[m].state !== "UNAVAILABLE");
   const known = (w) => ["AVAILABLE", "FREE"].includes(w[usable(w)]?.state);
   const wilaya = table.find((w) => w.code === "16" && known(w)) || table.find(known) || table[0];
-  const commune = regions().find(([code]) => code === wilaya?.code)?.[2]?.[0]?.[1] || "Centre";
+  const commune = regionsFor(await Wilaya.distinct("agencyId")).find(([code]) => code === wilaya?.code)?.[2]?.[0]?.[1] || "Centre";
   const f = settings.fields;
   const shown = (name) => f[name] && f[name] !== "HIDDEN";
   const method = wilaya ? usable(wilaya) : "home";

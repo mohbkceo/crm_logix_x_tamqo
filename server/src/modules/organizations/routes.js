@@ -8,6 +8,7 @@ import { Organization, Brand, Location, Role, Membership, Team, Invitation } fro
 import { runUnscoped } from "../../core/tenancy/context.js";
 import { isLegacyOrganization } from "../../core/tenancy/legacy.js";
 import { resolveOrganization, organizationSummary, membershipsFor } from "../../core/tenancy/membership.js";
+import { ensureDeliveryDefaults } from "../../services/delivery/deliveryDefaults.js";
 import { createOrganization, selectOrganization, planFor, brandCodeFrom } from "./service.js";
 import { PlatformSetting, SupportAccessGrant, platformAudit } from "../../platform/models.js";
 import { Order, Shipment } from "../../models/index.js";
@@ -264,6 +265,7 @@ org.put("/modules", manageOrg, async (req, res) => {
       },
     });
   const updated = await Organization.findOneAndUpdate({ _id: req.organization._id }, { $set: { modules: requested } }, { new: true });
+  if (requested.includes("delivery")) await ensureDeliveryDefaults();
   await audit(req.actor, "MODULES_UPDATED", "Organization", updated._id, undefined, { enabled: requested, disabled, pending });
   res.json(organizationSummary(updated));
 });

@@ -2,7 +2,8 @@ import axios from "axios";
 import { setTimeout as delay } from "node:timers/promises";
 import { AppError, assert } from "../../errors.js";
 import { sanitizeProviderData, validTracking } from "./deliveryMapper.js";
-import { findAbexCommune } from "../../../../shared/abexTerritories.js";
+import { findAbexCommune, territoryName } from "../../../../shared/abexTerritories.js";
+import { parentWilaya, referenceCommunes } from "../../data/algeria.js";
 import {
   ABEX_BULK_CREATE_PATH,
   ABEX_BULK_LIMIT,
@@ -369,6 +370,17 @@ export class AbexClient {
       const wilayas = cities.filter(
         (row) => row?.level === "wilaya" && row.code === code && !row.parentId,
       );
+      // ABEX still files the communes of a wilaya created in 2026 under the one
+      // it was separated from. Those known to have stayed there are left out.
+      const former = !wilayas.length && parentWilaya(String(code).padStart(2, "0"));
+      if (former) {
+        const stayed = new Set(
+          referenceCommunes(former, ["69"]).flatMap((row) => [territoryName(row.name), territoryName(row.nameArabic)]),
+        );
+        return (await this.#territories(former)).filter(
+          (row) => !stayed.has(territoryName(row.name)) && !stayed.has(territoryName(row.nameArabic)),
+        );
+      }
       if (wilayas.length !== 1) return [];
       const parent = wilayas[0];
       if (!isAbexId(parent.id)) throw abexResponseError();
@@ -980,6 +992,8 @@ export class AbexClient {
       this.sanitize({
         territoryId: row.toTerritoryId,
         name: row.toTerritoryName,
+        code: row.toTerritoryCode,
+        level: row.toTerritoryLevel,
         prices: row.deliveryPrices.map(
           ({
             deliveryType,

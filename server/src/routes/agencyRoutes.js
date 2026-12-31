@@ -17,6 +17,7 @@ import {
   decryptCredentials,
   encryptCredentials,
 } from "../services/delivery/credentials.js";
+import { applyAbexRates, startAgencyRates } from "../services/delivery/deliveryDefaults.js";
 import { providerFor } from "../services/delivery/deliveryProviderFactory.js";
 import { transaction } from "../services/orderService.js";
 import { STATUSES } from "../constants.js";
@@ -307,9 +308,11 @@ async function save(req, existing) {
     return DeliveryAgency.findById(item._id).session(session);
   });
 }
-r.post("/", requirePermission(P.deliveryAgencies.create), async (req, res) =>
-  res.status(201).json(await save(req)),
-);
+r.post("/", requirePermission(P.deliveryAgencies.create), async (req, res) => {
+  const agency = await save(req);
+  await startAgencyRates(agency);
+  res.status(201).json(agency);
+});
 r.patch("/:id", async (req, res) => {
   const keys = Object.keys(req.body);
   const specific = keys.every((k) =>
@@ -617,6 +620,28 @@ r.get(
     );
     const provider = await providerFor(req.agency._id, "pricing");
     res.json(await provider.getRates(query));
+  },
+);
+// Replaces the agency's rates with the current ABEX ones, on request only.
+r.post(
+  "/:id/provider-rates/apply",
+  requirePermission(P.deliveryAgencies.manageRates),
+  async (req, res) => {
+    assert(
+      req.agency.apiProvider === "ABEX",
+      "Provider rates are available for ABEX agencies.",
+      409,
+    );
+    const result = await applyAbexRates(req.agency);
+    await audit(
+      req.actor,
+      "DELIVERY_AGENCY_RATE_CHANGED",
+      "DeliveryAgency",
+      req.agency._id,
+      undefined,
+      { source: "ABEX", updated: result.updated },
+    );
+    res.json(result);
   },
 );
 r.get(

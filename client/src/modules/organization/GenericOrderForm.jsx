@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus, Trash2 } from "lucide-react";
-import { useApi, useConfig, money, human } from "../../api";
+import { useApi, useConfig, money, human, params } from "../../api";
 import { ErrorBox, Field, Loading, PageHeader, Panel } from "../../components";
 import { useOrganization } from "../../app/providers/OrganizationContext";
 import { useAction, send } from "./shared";
@@ -27,7 +27,6 @@ export function GenericOrderForm() {
   });
   const { busy, error, run } = useAction();
   const items = useMemo(() => (catalog.data || []).filter((i) => i.active), [catalog.data]);
-  if (catalog.loading && !catalog.data) return <Loading />;
   const byId = (id) => items.find((i) => String(i._id) === String(id));
   const lines = form.items.map((line) => {
     const item = byId(line.catalogItemId);
@@ -35,6 +34,14 @@ export function GenericOrderForm() {
     return { ...line, item, subtotal: round(price * Number(line.quantity || 0)) };
   });
   const ships = lines.some((l) => l.item?.fulfillment?.requiresShipping);
+  const { wilayaId } = form.location;
+  // Suggestions only: a commune missing from the list can still be typed.
+  const communes = useApi(
+    ships && wilayaId
+      ? `/config/wilayas/${wilayaId}/communes?${params({ business: lines.find((l) => l.item)?.item.brandCode, deliveryType: form.delivery.type })}`
+      : null,
+  );
+  if (catalog.loading && !catalog.data) return <Loading />;
   const products = round(lines.reduce((s, l) => s + l.subtotal, 0));
   const delivery = ships && form.deliveryCharged !== "" ? Number(form.deliveryCharged) : 0;
   const total = round(products + delivery);
@@ -117,12 +124,15 @@ export function GenericOrderForm() {
             <Panel title="Shipping">
               <div className="form-grid">
                 <Field label="Region">
-                  <select required value={form.location.wilayaId} onChange={(e) => set("location.wilayaId", e.target.value)}>
+                  <select required value={form.location.wilayaId} onChange={(e) => setForm((f) => ({ ...f, location: { ...f.location, wilayaId: e.target.value, commune: "" } }))}>
                     <option value="">Choose</option>
                     {(configuration?.wilayas || []).filter((w) => w.active).map((w) => <option key={w._id} value={w._id}>{w.agencyId} · {w.name}</option>)}
                   </select>
                 </Field>
-                <Field label="City / commune"><input required value={form.location.commune} onChange={(e) => set("location.commune", e.target.value)} /></Field>
+                <Field label="City / commune"><input required list="order-communes" autoComplete="off" value={form.location.commune} onChange={(e) => set("location.commune", e.target.value)} /></Field>
+                <datalist id="order-communes">
+                  {(wilayaId && communes.data?.communes || []).map((c) => <option key={c.name} value={c.name}>{c.nameArabic}</option>)}
+                </datalist>
                 <Field label="Address"><input required minLength={3} value={form.location.address} onChange={(e) => set("location.address", e.target.value)} /></Field>
                 <Field label="Delivery type">
                   <select value={form.delivery.type} onChange={(e) => set("delivery.type", e.target.value)}>

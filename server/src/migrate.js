@@ -20,6 +20,7 @@ import { ensureLegacyOrganization } from "./core/tenancy/membership.js";
 import { ensurePlatformDefaults } from "./platform/models.js";
 import { Role } from "./core/tenancy/models.js";
 import { P } from "../../shared/permissions.js";
+import { backfillDeliveryDefaults } from "./services/delivery/deliveryDefaults.js";
 import { ensureLandingRegistry } from "./modules/landing/service.js";
 export async function bootstrap() {
   const email = (
@@ -148,6 +149,9 @@ export async function migrate() {
   // `npm run platform:migrate` for the controlled backfill.
   await ensurePlatformDefaults();
   await ensureLegacyOrganization();
+  // Organizations that deliver but have no wilaya yet receive the default
+  // list and rates. Existing lists are never modified.
+  await backfillDeliveryDefaults();
   // Landing page studio (additive, idempotent): the built-in page becomes a
   // managed landing page, and members who could already manage landing
   // pages keep that ability under the new view/publish permissions.

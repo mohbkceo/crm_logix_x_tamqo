@@ -3,7 +3,10 @@ import { scopedKey } from "../core/tenancy/context.js";
 import { z } from "zod";
 import { configModels, OrderSource, SettingLock } from "../models/index.js";
 import { transaction } from "../services/orderService.js";
-import { assert } from "../errors.js";
+import { AppError, assert } from "../errors.js";
+import { referenceCommunes } from "../data/algeria.js";
+import { deliveryAgencyFor } from "../services/intake/intakePricing.js";
+import { providerFor } from "../services/delivery/deliveryProviderFactory.js";
 import { objectId } from "../services/filters.js";
 import { P, can, hasBusinessAccess, organizationBrands } from "../authorization.js";
 import { audit } from "../models/security.js";
@@ -144,6 +147,29 @@ router.get("/:resource", async (req, res) =>
       .lean(),
   ),
 );
+// Communes of a wilaya for order entry. A connected ABEX agency answers with
+// the exact communes it serves; otherwise the official list is used.
+router.get("/wilayas/:id/communes", async (req, res) => {
+  const { business, deliveryType } = z
+    .object({
+      business: z.string().trim().max(30).optional(),
+      deliveryType: z.enum(["HOME", "STOP_DESK"]).default("HOME"),
+    })
+    .parse(req.query);
+  const wilaya = await configModels.wilayas.findById(objectId(req.params.id)).select("agencyId").lean();
+  assert(wilaya, "Wilaya not found.", 404);
+  if (business) assert(hasBusinessAccess(req.user, business), "Business access denied", 403);
+  const agency = business && (await deliveryAgencyFor(business));
+  if (agency?.apiProvider === "ABEX" && agency.credentialsConfigured)
+    try {
+      const communes = await (await providerFor(agency._id)).communeOptions(wilaya, deliveryType);
+      if (communes.length) return res.json({ source: "COURIER", communes });
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+    }
+  const codes = await configModels.wilayas.distinct("agencyId");
+  res.json({ source: "REFERENCE", communes: referenceCommunes(wilaya.agencyId.padStart(2, "0"), codes) });
+});
 router.post("/:resource/reorder", async (req, res) => {
   const ids = z.array(z.string()).min(1).parse(req.body.ids);
   assert(new Set(ids).size === ids.length, "Duplicate IDs in reorder");

@@ -11,12 +11,21 @@ The public OpenAPI document declares version `1`, uses `1` as the path-parameter
 | `POST /lire` | `GET /api/v1/parcels/{trackingNumber}` | Manual and scheduled polling validate the parcel UUID, tracking, external reference, and returned tenant when present. |
 | `POST /lire` for uncertain creation | `POST /api/v1/parcels/search`, followed by tracking lookup | Searches by keyword and requires one exact external reference match. An empty search leaves the attempt unresolved. Admins can link a verified tracking number. |
 | `POST /pret` | `POST /api/v1/workflows/search` and `PATCH /api/v1/parcels/{parcelId}/state` | Checks the current workflow and its declared transition. Sends one PATCH and requires a fresh matching parcel read before committing CRM readiness. |
-| `POST /tarification` | `GET /api/v1/delivery-pricing/rates` and `/rates/{toTerritoryId}` | Read-only effective rates. The existing Rates modal fetches the provider's list on request. CRM rates and order charges remain stored separately. |
+| `POST /tarification` | `GET /api/v1/delivery-pricing/rates` and `/rates/{toTerritoryId}` | Read-only effective rates. The existing Rates modal fetches the provider's list on request. CRM rates and order charges remain stored separately and change only when a user applies the ABEX rates. |
 | Local Wilaya and manual provider lookup | `POST /api/v1/territories/search`, `/hubs/search`, `/products/search`, and `GET /api/v1/delivery-pricing/rates/stock-origins` | Resolves commune IDs by the wilaya's official code and the commune's ABEX parent territory. Also supports restricted hub, product, and rate-origin lookups. |
 | Manual parcel changes or deletion | Parcel PATCH endpoints, modification requests, and `DELETE /api/v1/parcels/{id}` | Existing portal confirmation remains available. Automatic changes and deletion are disabled because the provider's state restrictions, approval rules, and deletion effects are unspecified. |
 | Scheduled polling | Webhook endpoint management and inbound inbox | Verified `parcel.state.updated` and `parcel.state.situation.created` events trigger paced, targeted authenticated parcel refreshes independently of Cron. Other topics are ignored; verify live acceptance and review missing notifications individually. See [ABEX webhooks](abex-webhooks.md). |
 
 The API exposes both UUID and tracking-number lookup under the same URL template. The CRM uses the tracking-number lookup described in API Tokens and verifies the returned UUID independently. The authenticated behavior of UUID lookup, global search, and external-reference keyword coverage still needs account validation. Bulk creation has a documented schema but the CRM creates one parcel per order reservation. State and situation history endpoints were inspected. The CRM orders observations by parcel timestamps and does not submit situation-history mutations. ABEX exchange creation requires the original ABEX parcel UUID and can create an additional return parcel. The CRM’s exchange checkbox contains no original parcel reference, so this operation remains a portal workflow.
+
+## Default wilayas, communes and rates
+
+A new organization (outside the legacy Logix × Tamqo workspace) that delivers starts with Algeria's 69 wilayas and a rate for each one. The list is added when a shipping business is created, when the delivery module is enabled, when the first agency is added, or at startup for an organization that delivers and has no wilaya. An organization with its own list, even a partial one, is never modified.
+
+- `server/src/data/algeria.json` holds the 69 wilayas and 1,541 communes (law 26-06 of 4 April 2026), from [djazairdev/wilayas](https://github.com/djazairdev/wilayas) (data CC0 1.0). Communes are reference data and are not copied into the database.
+- `server/src/data/algeria.js` holds the default rates, read from the ABEX supplier portal on 2026-12-31. ABEX still files wilayas 59 to 69 under the wilaya they were separated from, so they use its rate and its communes.
+- An agency created with ABEX credentials starts with the live rates of its own account. If ABEX does not answer, it keeps the defaults.
+- **Delivery agencies → Rates → Use ABEX rates** (`POST /api/delivery-agencies/:id/provider-rates/apply`) replaces an agency's rates with the current ABEX ones. Rates are never refreshed automatically. Disabled rates stay disabled, wilayas ABEX does not price keep their rate, and existing orders keep their fee.
 
 ## Prepare and cut over
 

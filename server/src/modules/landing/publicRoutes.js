@@ -19,7 +19,7 @@ import {
   unavailableMethods,
 } from "../../services/intake/intakeService.js";
 import { signAssignment, verifyAssignment } from "../../services/landing/builtinPages.js";
-import { regions } from "../../services/landing/regions.js";
+import { regionsFor } from "../../data/algeria.js";
 import { LandingAsset, LandingPage, LandingPageVersion } from "./models.js";
 import { assetRoot, localKey } from "./assetStore.js";
 import { countLandingEvent } from "./counters.js";
@@ -138,7 +138,7 @@ async function checkoutData(page, snapshot) {
   if (shipping !== "NONE") {
     const wilayas = await Wilaya.find({ active: true }).select("agencyId").lean();
     const active = new Set(wilayas.map((w) => w.agencyId));
-    regionList = regions().filter(([code]) => active.has(code));
+    regionList = regionsFor(await Wilaya.distinct("agencyId")).filter(([code]) => active.has(code));
     if (ships) {
       const agency = await deliveryAgencyFor(page.brandCode);
       const byId = new Map(wilayas.map((w) => [String(w._id), w.agencyId]));
@@ -294,7 +294,7 @@ function intakeBody(body, req, config) {
   const a = body.attribution && typeof body.attribution === "object" ? body.attribution : {};
   const consent = body.consent === true;
   const forwarded = String(req.get("x-forwarded-for") || "").split(",")[0].trim();
-  const region = regions().find(([code]) => code === s(body.wilaya, 4));
+  const region = config.regions.find(([code]) => code === s(body.wilaya, 4));
   const commune = region?.[2].find(([cid]) => cid === String(body.commune));
   return {
     regionError: config.shipping !== "NONE" && region && !commune,

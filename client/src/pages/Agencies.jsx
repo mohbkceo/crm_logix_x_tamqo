@@ -6,6 +6,7 @@ import { PageHeader, DataTable, Field, Modal, ErrorBox } from "../components";
 export function Agencies({ heading }) {
   const user = useUser(),
     result = useApi("/delivery-agencies"),
+    configuration = useConfig(),
     [editing, setEditing] = useState(null),
     [rates, setRates] = useState(null),
     [error, setError] = useState(""),
@@ -41,6 +42,8 @@ export function Agencies({ heading }) {
       });
       setEditing(null);
       result.reload();
+      // The first agency of an organization can add its wilayas.
+      if (!editing._id) configuration.reload();
     } catch (e) {
       setError(e.message);
     } finally {
@@ -332,7 +335,7 @@ export function Agencies({ heading }) {
 }
 function AgencyRates({ agency }) {
   const result = useApi(`/delivery-agencies/${agency._id}/rates`),
-    { data: config } = useConfig(),
+    { data: config, reload: reloadConfig } = useConfig(),
     [editing, setEditing] = useState({
       wilayaId: "",
       homePrice: 0,
@@ -340,7 +343,28 @@ function AgencyRates({ agency }) {
       active: true,
     }),
     [error, setError] = useState(""),
-    [providerRates, setProviderRates] = useState(null);
+    [providerRates, setProviderRates] = useState(null),
+    [applied, setApplied] = useState(""),
+    [applying, setApplying] = useState(false);
+  async function applyProviderRates() {
+    if (!window.confirm(`Replace the rates of ${agency.name} with the current ABEX rates? Existing orders keep their delivery fee.`)) return;
+    setError("");
+    setApplied("");
+    setApplying(true);
+    try {
+      const { total, updated, missing } = await api(`/delivery-agencies/${agency._id}/provider-rates/apply`, { method: "POST" });
+      setApplied(
+        `ABEX rates applied to ${total} wilayas, ${updated} changed.` +
+          (missing.length ? ` No ABEX rate for: ${missing.join(", ")}.` : ""),
+      );
+      result.reload();
+      reloadConfig();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setApplying(false);
+    }
+  }
   async function loadProviderRates() {
     setError("");
     try {
@@ -370,11 +394,37 @@ function AgencyRates({ agency }) {
       setError(e.message);
     }
   }
+  const wilayaOf = (r) => config?.wilayas.find((w) => w._id === r.wilayaId);
+  const rates = [...(result.data || [])].sort((a, b) =>
+    (wilayaOf(a)?.agencyId || "").localeCompare(wilayaOf(b)?.agencyId || ""));
   return (
     <div className="modal-body">
       <ErrorBox error={error || result.error} />
+      <Can permission={P.deliveryAgencies.manageRates}>
+        {agency.apiProvider === "ABEX" && agency.capabilities?.pricing && (
+          <details>
+            <summary>ABEX rates</summary>
+            <div className="row-actions">
+              <button type="button" onClick={loadProviderRates}>Fetch ABEX rates</button>
+              <button type="button" className="primary" disabled={applying} onClick={applyProviderRates}>
+                {applying ? "Applying…" : "Use ABEX rates"}
+              </button>
+            </div>
+            {applied && <p className="note" role="status">{applied}</p>}
+            {providerRates && <DataTable
+              rows={providerRates.map((row) => ({ ...row, _id: row.territoryId }))}
+              empty="ABEX returned no rates."
+              columns={[
+                { key: "name", label: "Territory", render: (row) => row.name || row.territoryId },
+                { key: "prices", label: "Effective prices", render: (row) => row.prices.map((p) =>
+                  `${p.deliveryType} ${money(p.discountedPriceTtc ?? p.discountedPrice ?? p.priceTtc ?? p.price)}`).join(" / ") },
+              ]}
+            />}
+          </details>
+        )}
+      </Can>
       <DataTable
-        rows={result.data || []}
+        rows={rates}
         columns={[
           {
             key: "wilayaId",
@@ -410,21 +460,6 @@ function AgencyRates({ agency }) {
         ]}
       />
       <Can permission={P.deliveryAgencies.manageRates}>
-        {agency.apiProvider === "ABEX" && agency.capabilities?.pricing && (
-          <details>
-            <summary>ABEX rates</summary>
-            <button type="button" onClick={loadProviderRates}>Fetch ABEX rates</button>
-            {providerRates && <DataTable
-              rows={providerRates.map((row) => ({ ...row, _id: row.territoryId }))}
-              empty="ABEX returned no rates."
-              columns={[
-                { key: "name", label: "Territory", render: (row) => row.name || row.territoryId },
-                { key: "prices", label: "Effective prices", render: (row) => row.prices.map((p) =>
-                  `${p.deliveryType} ${money(p.discountedPriceTtc ?? p.discountedPrice ?? p.priceTtc ?? p.price)}`).join(" / ") },
-              ]}
-            />}
-          </details>
-        )}
         <form onSubmit={save}>
           <Field label="Wilaya">
             <select

@@ -3,14 +3,14 @@ import { assert } from "../../errors.js";
 import { Organization, Brand, Location, Role, Membership, Team } from "../../core/tenancy/models.js";
 import { withOrganization, runUnscoped } from "../../core/tenancy/context.js";
 import { User, Session } from "../../models/security.js";
-import { OrderSource, Wilaya } from "../../models/index.js";
+import { OrderSource } from "../../models/index.js";
 import { Plan, PlatformSetting } from "../../platform/models.js";
-import { WILAYAS } from "../../seed.js";
 import { ROLE_TEMPLATES, roleTemplate } from "../../../../shared/roleTemplates.js";
 import { BUSINESS_TEMPLATES, businessTemplate } from "../../../../shared/businessTemplates.js";
 import { OPTIONAL_MODULES } from "../../../../shared/modules.js";
 import { installWorkflowTemplates } from "../workflows/service.js";
 import { DeliveryAgency } from "../../models/delivery.js";
+import { ensureAgencyRates, ensureWilayas } from "../../services/delivery/deliveryDefaults.js";
 
 export const slugify = (value) =>
   String(value || "")
@@ -101,8 +101,8 @@ export async function createOrganization(account, input) {
       await OrderSource.create({ name: "Manual", isDefault: true });
       await installWorkflowTemplates(template.workflows);
       if (template.productTypes.some((t) => ["PHYSICAL", "CUSTOMIZED"].includes(t))) {
-        await seedTerritories();
-        await DeliveryAgency.create({
+        await ensureWilayas();
+        const agency = await DeliveryAgency.create({
           name: "Manual delivery",
           code: "MANUAL",
           businesses: [brandCodeFrom(input.brandCode || brandName)],
@@ -110,6 +110,7 @@ export async function createOrganization(account, input) {
           apiProvider: "MANUAL",
           createdBy: actor,
         });
+        await ensureAgencyRates(agency._id);
       }
       await Team.create({ name: "Operations" });
     });
@@ -120,20 +121,6 @@ export async function createOrganization(account, input) {
   }
   await selectOrganization(account, null, organization._id);
   return organization;
-}
-
-// Shipping territories for physical-product businesses in Algeria. Prices
-// are editable starting rates, used only when no agency rate exists.
-async function seedTerritories() {
-  await Wilaya.create(
-    WILAYAS.map(([agencyId, name, homeShippingPrice, deskShippingPrice]) => ({
-      agencyId,
-      name,
-      homeShippingPrice,
-      deskShippingPrice,
-      active: homeShippingPrice > 0 || deskShippingPrice > 0,
-    })),
-  );
 }
 
 async function removeEmptyOrganization(organizationId) {

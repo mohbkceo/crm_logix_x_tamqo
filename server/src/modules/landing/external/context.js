@@ -9,7 +9,7 @@ import { resolveCatalogItem } from "../../../services/catalogService.js";
 import { activeVariant, deliveryAgencyFor, deliveryState, itemShips, mappedPrice } from "../../../services/intake/intakePricing.js";
 import { API_PATH } from "../../../services/intake/intakeContract.js";
 import { trackingProfile } from "../../../services/intake/intakeService.js";
-import { regions } from "../../../services/landing/regions.js";
+import { regionsFor } from "../../../data/algeria.js";
 import { moduleEnabled } from "../../../../../shared/modules.js";
 import { eventsOwnedBy, TRACKING_EVENTS } from "../../../../../shared/externalLanding.js";
 
@@ -127,7 +127,7 @@ export async function deliveryTable(ctx, { subtotal = null } = {}) {
     agency ? DeliveryRate.find({ agencyId: agency._id, active: true }).lean() : [],
   ]);
   const byWilaya = new Map(rates.map((r) => [String(r.wilayaId), r]));
-  const names = new Map(regions().map(([code, name]) => [code, name]));
+  const names = new Map(regionsFor(wilayas.map((w) => w.agencyId)).map(([code, name]) => [code, name]));
   const publicState = ({ state, fee }) => ({ state, fee });
   return wilayas
     .map((w) => {

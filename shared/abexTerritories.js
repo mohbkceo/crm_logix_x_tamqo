@@ -1,4 +1,4 @@
-const territoryName = (value) =>
+export const territoryName = (value) =>
   String(value || "")
     .normalize("NFD")
     .replace(/\p{M}/gu, "")

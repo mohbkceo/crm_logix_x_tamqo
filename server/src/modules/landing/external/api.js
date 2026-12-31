@@ -6,7 +6,7 @@ import { scopedKey } from "../../../core/tenancy/context.js";
 import { Wilaya } from "../../../models/index.js";
 import { providerFor } from "../../../services/delivery/deliveryProviderFactory.js";
 import { shopifyAvailable } from "../../../services/shopify/shopifySync.js";
-import { regions } from "../../../services/landing/regions.js";
+import { regionsFor } from "../../../data/algeria.js";
 import {
   API_VERSION, endpointById, eventsBody, intakeBody, leadBody, quoteBody, shippingQuoteBody, STATISTIC_EVENTS, subscriptionBody, syncBody, testOrderBody,
 } from "../../../services/intake/intakeContract.js";
@@ -212,7 +212,7 @@ const HANDLERS = {
       } catch {
         communes = null;
       }
-    communes ??= (regions().find(([code]) => code === row.code)?.[2] || []).map(([, name]) => ({ name }));
+    communes ??= (regionsFor(await Wilaya.distinct("agencyId")).find(([code]) => code === row.code)?.[2] || []).map(([, name]) => ({ name }));
     return { wilaya: { code: row.code, name: row.name }, method, source, communes: communes.map(({ name, nameArabic }) => ({ name, ...(nameArabic ? { nameArabic } : {}) })) };
   },
   rates: async (ctx) => ({

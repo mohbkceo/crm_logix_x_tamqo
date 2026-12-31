@@ -13,7 +13,7 @@ const KEY = z.string().trim().min(1).max(80);
 const money = z.number().finite().min(0).max(1e9);
 const short = (max) => z.string().trim().max(max).optional().catch(undefined);
 const digits = z.string().regex(/^\d{1,32}$/).optional().catch(undefined);
-const wilayaCode = z.string().trim().regex(/^\d{1,2}$/).describe("Wilaya code, 01 to 58.");
+const wilayaCode = z.string().trim().regex(/^\d{1,2}$/).describe("Wilaya code, 01 to 69.");
 const externalOrderId = z.string().trim().regex(/^[\w.:#-]{1,100}$/).describe("Stable order identifier of your website. It never changes and is never reused.");
 const isoDate = z.iso.datetime({ offset: true });
 
@@ -181,7 +181,7 @@ export const ERRORS = Object.freeze({
 });
 const AUTH = ["INTAKE_UNAUTHORIZED", "INTAKE_ARCHIVED", "MODULE_DISABLED", "RATE_LIMITED"];
 
-const wilayaParam = (name) => ({ name, description: "Wilaya code, 01 to 58.", example: "16" });
+const wilayaParam = (name) => ({ name, description: "Wilaya code, 01 to 69.", example: "16" });
 const methodQuery = { name: "method", description: "home (default) or desk.", required: false, example: "home" };
 
 // live: refused while the page does not accept orders.

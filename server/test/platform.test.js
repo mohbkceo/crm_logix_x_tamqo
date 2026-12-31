@@ -155,7 +155,8 @@ test("onboarding creates independent organizations from business templates", asy
   const workflows = ok(await shopOwner.get("/api/org/workflows"));
   assert.deepEqual(workflows.map((w) => w.key), ["standard_ecommerce"]);
   // The shop got its own territories; the legacy rates are untouched.
-  assert.equal(await withOrganization(shop._id, () => Wilaya.countDocuments()), await withOrganization(LEGACY_ORGANIZATION_ID, () => Wilaya.countDocuments()));
+  assert.equal(await withOrganization(shop._id, () => Wilaya.countDocuments()), 69);
+  assert.equal(await withOrganization(LEGACY_ORGANIZATION_ID, () => Wilaya.countDocuments()), 58);
 });
 
 let shopItem, digitalPlan, digitalDownload;
