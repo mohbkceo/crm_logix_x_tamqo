@@ -70,3 +70,14 @@ dialog.lp-wide { width: min(1240px, 96vw); max-width: 96vw; }
 .lp-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .lp-products { display: grid; gap: 6px; max-height: 260px; overflow: auto; padding: 4px; border: 1px solid var(--p-border-secondary); border-radius: 8px; }
 .lp-num { font-variant-numeric: tabular-nums; }
+
+/* Internal or external */
+.lp-types { display: grid; gap: var(--p-space-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.lp-type { display: flex; flex-direction: column; gap: var(--p-space-3); padding: var(--p-space-5); border: 1px solid var(--p-border); border-radius: var(--p-radius-lg); }
+.lp-type h3, .lp-type p { margin: 0; }
+.lp-type h3 { font-size: var(--p-heading-md); }
+.lp-type p { color: var(--p-text-secondary); }
+.lp-type ul { flex: 1; display: grid; gap: 6px; align-content: start; margin: 0; padding: 0; list-style: none; }
+.lp-type li { display: flex; align-items: center; gap: var(--p-space-2); }
+.lp-type li svg { flex: none; color: var(--p-tone-success-strong); }
+.cell-stack > .badge { justify-self: start; align-self: flex-start; }

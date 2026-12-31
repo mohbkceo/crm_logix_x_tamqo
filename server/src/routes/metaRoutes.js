@@ -19,6 +19,8 @@ import {
   encryptCredentials,
   decryptCredentials,
 } from "../services/delivery/credentials.js";
+import { adoptIntegrationRecord } from "../modules/landing/service.js";
+import { removeAdopted } from "../modules/landing/external/service.js";
 import { metaRequest, graphGet, permissionHint } from "../services/metaGraph.js";
 
 const id = z.string().regex(/^[0-9a-f]{24}$/);
@@ -95,6 +97,8 @@ const page = z
     (data) => !data.enabled || (data.profileId && data.events.length),
     "Choose a tracking profile and at least one event to enable tracking.",
   );
+
+const MANAGED_EXTERNALLY = "This page is managed in Marketing → Landing pages. Edit it there.";
 
 export const metaRoutes = Router({ mergeParams: true });
 // meta.manage keeps full control; narrower permissions cover one area each.
@@ -240,6 +244,7 @@ for (const [collection, schema] of [
     const item = itemId === "new" ? null : doc[collection].id(id.parse(itemId));
     assert(itemId === "new" || item, "Record not found.", 404);
     if (collection === "pages") {
+      assert(item?.managedBy !== "EXTERNAL", MANAGED_EXTERNALLY, 409);
       // Built-in and studio pages keep their stable key and published address.
       if (item?.builtinKey || item?.managedBy === "STUDIO") data.url = item.url;
       // This screen assigns the brand's own profiles only (shared datasets are
@@ -271,6 +276,8 @@ for (const [collection, schema] of [
       collection === "pages" ? "META_PAGE_SAVED" : "META_PROFILE_SAVED",
       item?.id || doc[collection].at(-1).id,
     );
+    // Listed in Marketing → Landing pages as an external page.
+    if (collection === "pages") await adoptIntegrationRecord(doc.toObject(), (item || doc.pages.at(-1)).toObject());
   });
   metaRoutes.delete("/" + collection + "/:itemId", async (req, res) => {
     allow(req, collection);
@@ -278,7 +285,11 @@ for (const [collection, schema] of [
     const item = doc[collection].id(id.parse(req.params.itemId));
     assert(item, "Record not found.", 404);
     assert(!item.builtinKey, "Built-in landing pages cannot be removed. Turn off intake and tracking instead.", 409);
-    if (collection === "pages") await MetaSecret.deleteOne({ _id: String(item._id) });
+    if (collection === "pages") {
+      assert(!item.managedBy, MANAGED_EXTERNALLY.replace("Edit it", "Archive it"), 409);
+      await MetaSecret.deleteOne({ _id: String(item._id) });
+      await removeAdopted(item._id, req.actor);
+    }
     if (collection === "profiles")
       assert(
         !doc.pages.some((p) => p.profileId?.equals(item._id)),
@@ -500,6 +511,7 @@ metaRoutes.put("/pages/:pageId/rules", async (req, res) => {
   const doc = await editable(req);
   const page = doc.pages.id(id.parse(req.params.pageId));
   assert(page, "Landing page not found.", 404);
+  assert(page.managedBy !== "EXTERNAL", MANAGED_EXTERNALLY, 409);
   const data = rules.parse(req.body.rules);
   const problem = validateConversionRules(data);
   assert(!problem, problem);

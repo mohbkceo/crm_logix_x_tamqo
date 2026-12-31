@@ -85,6 +85,7 @@ const landing = () => import("../../modules/landing/LandingPages");
 const LandingPages = screen(landing, "LandingPages");
 const LandingPerformance = screen(landing, "LandingPerformance");
 const LandingEditor = screen(() => import("../../modules/landing/LandingEditor"), "LandingEditor");
+const ConnectExternalPage = screen(() => import("../../modules/landing/external/Wizard"), "ConnectExternalPage");
 const AiConfiguration = screen(() => import("../../modules/landing/AiConfiguration"), "AiConfiguration");
 const MetaAssets = screen(() => import("../../modules/landing/MetaAssets"), "MetaAssets");
 
@@ -378,6 +379,7 @@ export function WorkspaceRoutes({ user, business, compact, onDensityChange }) {
       <Route path="/finance/profitability" element={page("/finance/profitability", <Profitability />)} />
       <Route path="/platform" element={page("/platform", <PlatformAdmin />)} />
       <Route path="/marketing/landing-pages" element={page("/marketing/landing-pages", <LandingPages key={business} />)} />
+      <Route path="/marketing/landing-pages/connect" element={page("/marketing/landing-pages", <ConnectExternalPage />)} />
       <Route path="/marketing/landing-pages/:id" element={page("/marketing/landing-pages", <LandingEditor key={location.pathname} />)} />
       <Route path="/marketing/performance" element={page("/marketing/performance", <LandingPerformance key={business} />)} />
       <Route path="/marketing/ad-accounts" element={page("/marketing/ad-accounts", <MetaAssets />)} />

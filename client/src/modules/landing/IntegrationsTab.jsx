@@ -156,7 +156,7 @@ export function IntegrationsTab({ editor }) {
   );
 }
 
-function AdSetPanel({ editor, association, adAccounts, onChange }) {
+export function AdSetPanel({ editor, association, adAccounts, onChange }) {
   const { page, can } = editor.data;
   const base = `/landing-pages/${page._id}`;
   const [picking, setPicking] = useState(false);

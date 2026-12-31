@@ -2,6 +2,18 @@ import mongoose from "mongoose";
 import { tenantScoped } from "../../core/tenancy/plugin.js";
 import { actorSchema } from "../../models/security.js";
 import {
+  CHECKOUT_OWNERS,
+  CUSTOM_FIELD_TYPES,
+  EXTERNAL_OBJECTIVES,
+  FIELD_MODES,
+  FREE_SHIPPING_MODES,
+  PRICING_OWNERS,
+  TARGET_TECHNOLOGIES,
+  TRACKING_EVENT_NAMES,
+  TRACKING_OWNERS,
+  UNKNOWN_FEE_MODES,
+} from "../../../../shared/externalLanding.js";
+import {
   CHECKOUT_OBJECTIVES,
   DEVICE_KEYS,
   GENERATION_STATES,
@@ -64,6 +76,96 @@ const offerSchema = new Schema(
   { _id: false },
 );
 
+// Configuration of a page hosted outside the ERP. The product mapping, order
+// intake switch, tracking profile, routing, secret flag and health stay in
+// the page's integration record (MetaWorkspace.pages), as for every page.
+const keysOf = (o) => Object.keys(o);
+const fieldMode = { type: String, enum: keysOf(FIELD_MODES), default: "HIDDEN" };
+const externalSchema = new Schema(
+  {
+    url: { type: String, required: true, maxlength: 2048 },
+    // Host and path: one registration per brand (cleared when archived).
+    urlKey: String,
+    description: { type: String, trim: true, maxlength: 500, default: "" },
+    objective: { type: String, enum: keysOf(EXTERNAL_OBJECTIVES), default: "PHYSICAL" },
+    currency: { type: String, uppercase: true, default: "DZD" },
+    checkoutOwner: { type: String, enum: keysOf(CHECKOUT_OWNERS), default: "ERP" },
+    pricingOwner: { type: String, enum: keysOf(PRICING_OWNERS), default: "ERP" },
+    allowedOrigins: [String],
+    shipping: {
+      enabled: { type: Boolean, default: true },
+      home: { type: Boolean, default: true },
+      desk: { type: Boolean, default: true },
+      // Empty: every wilaya served by the organization.
+      wilayas: [String],
+      // Page fees replacing the agency rate ("*": every wilaya).
+      overrides: [new Schema({ wilayaCode: String, home: { type: Number, min: 0 }, desk: { type: Number, min: 0 } }, { _id: false })],
+      free: {
+        mode: { type: String, enum: keysOf(FREE_SHIPPING_MODES), default: "NONE" },
+        minimum: { type: Number, min: 0 },
+      },
+      unknownFee: { type: String, enum: keysOf(UNKNOWN_FEE_MODES), default: "CONFIRM" },
+    },
+    fields: {
+      shop: fieldMode,
+      email: fieldMode,
+      address: { ...fieldMode, default: "OPTIONAL" },
+      notes: { ...fieldMode, default: "OPTIONAL" },
+      custom: [
+        new Schema(
+          {
+            key: { type: String, match: /^[a-z][a-z0-9_]{0,39}$/, required: true },
+            label: { type: String, trim: true, maxlength: 80, required: true },
+            type: { type: String, enum: keysOf(CUSTOM_FIELD_TYPES), default: "TEXT" },
+            required: { type: Boolean, default: false },
+            options: [String],
+          },
+          { _id: false },
+        ),
+      ],
+    },
+    // Employee who receives the cash-on-delivery orders to confirm.
+    confirmationAssignee: actorSchema,
+    tracking: {
+      // SKIPPED: the page works without Meta.
+      choice: { type: String, enum: ["CONNECTED", "SKIPPED"], default: "SKIPPED" },
+      ownership: { type: String, enum: keysOf(TRACKING_OWNERS), default: "ERP" },
+      consentRequired: { type: Boolean, default: true },
+      events: [
+        new Schema(
+          {
+            name: { type: String, enum: TRACKING_EVENT_NAMES, required: true },
+            enabled: { type: Boolean, default: true },
+            owner: { type: String, enum: ["ERP", "EXTERNAL"], default: "ERP" },
+          },
+          { _id: false },
+        ),
+      ],
+    },
+    prompt: {
+      technology: { type: String, enum: keysOf(TARGET_TECHNOLOGIES), default: "AUTO" },
+      repositoryUrl: { type: String, maxlength: 300, default: "" },
+      instructions: { type: String, maxlength: 4000, default: "" },
+      // The user's edited version; empty means the generated prompt.
+      custom: { type: String, maxlength: 120000 },
+      // Fingerprint of the generated prompt the edits started from.
+      customBase: String,
+      customAt: Date,
+      customBy: actorSchema,
+    },
+    // Registered before external pages existed: the connected website keeps
+    // the historical contract of /config until the page is edited here.
+    adopted: { type: Boolean, default: false },
+    // Increases with every configuration change.
+    version: { type: Number, default: 1 },
+    setupStep: { type: Number, default: 1 },
+    setupCompletedAt: Date,
+    activatedAt: Date,
+    pausedAt: Date,
+  },
+  { _id: false },
+);
+
 // A landing page owned by one brand. Its _id is shared with the page's
 // integration record (MetaWorkspace.pages), so orders, Meta events, Telegram
 // routing and Shopify keep the identifiers they always used.
@@ -73,8 +175,9 @@ const landingPageSchema = new Schema(
     name: { type: String, trim: true, maxlength: 120, required: true },
     // Public URL /lp/<slug>/ (unique across the installation).
     slug: { type: String, required: true, lowercase: true, trim: true },
-    kind: { type: String, enum: ["STUDIO", "BUILTIN"], default: "STUDIO" },
+    kind: { type: String, enum: ["STUDIO", "BUILTIN", "EXTERNAL"], default: "STUDIO" },
     builtinKey: String,
+    external: { type: externalSchema, default: undefined },
     status: { type: String, enum: LANDING_STATUSES, default: "DRAFT" },
     language: { type: String, default: "ar-DZ" },
     seo: {
@@ -106,6 +209,10 @@ const landingPageSchema = new Schema(
   { timestamps: true, optimisticConcurrency: true },
 );
 landingPageSchema.index({ slug: 1 }, { unique: true });
+landingPageSchema.index(
+  { organizationId: 1, brandCode: 1, "external.urlKey": 1 },
+  { unique: true, partialFilterExpression: { "external.urlKey": { $type: "string" } } },
+);
 landingPageSchema.index({ organizationId: 1, brandCode: 1, status: 1, updatedAt: -1 });
 export const LandingPage = scopedModel("LandingPage", landingPageSchema);
 
@@ -232,9 +339,39 @@ export const LandingVisitDaily = scopedModel(
       day: { type: String, required: true },
       visits: { type: Number, default: 0 },
       checkoutStarts: { type: Number, default: 0 },
+      // Reported by external pages only.
+      sessions: { type: Number, default: 0 },
+      productViews: { type: Number, default: 0 },
     },
     { timestamps: true },
   ).index({ landingPageId: 1, day: 1 }, { unique: true }),
+);
+
+// Compact activity log of an external page's API requests. It never holds a
+// request body, customer data or a credential, and expires by itself.
+export const INTAKE_LOG_DAYS = 14;
+export const IntakeLog = scopedModel(
+  "IntakeLog",
+  new Schema(
+    {
+      landingPageId: { type: Schema.Types.ObjectId, required: true },
+      at: { type: Date, default: Date.now },
+      // SELF_TEST: started from the ERP. CONNECTION: a request of the website
+      // that changed nothing. PRODUCTION: it changed recorded data.
+      kind: { type: String, enum: ["SELF_TEST", "CONNECTION", "PRODUCTION"], required: true },
+      endpoint: { type: String, maxlength: 40 },
+      method: { type: String, maxlength: 7 },
+      path: { type: String, maxlength: 120 },
+      status: Number,
+      ms: Number,
+      requestId: { type: String, maxlength: 40 },
+      code: { type: String, maxlength: 40 },
+      error: { type: String, maxlength: 200 },
+    },
+    { versionKey: false },
+  )
+    .index({ landingPageId: 1, at: -1 })
+    .index({ at: 1 }, { expireAfterSeconds: INTAKE_LOG_DAYS * 86400 }),
 );
 
 // ERP advertising association: which ad set a landing page is meant to serve.

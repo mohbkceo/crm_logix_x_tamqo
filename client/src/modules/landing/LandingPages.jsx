@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Copy, Megaphone, Plus, Sparkles } from "lucide-react";
+import { Check, Copy, Megaphone, Plus, Sparkles } from "lucide-react";
 import { api, date, money, number, params, useApi } from "../../api";
 import {
   Badge,
@@ -15,11 +15,16 @@ import {
   useToast,
 } from "../../components";
 import { useBusiness } from "../../app/providers/BusinessContext";
+import { CONNECTION_STATUSES } from "../../../../shared/externalLanding.js";
 import "./landing.css";
 
 // A status chip that shows its text exactly as given (names, versions).
 export const Chip = ({ children, tone = "neutral" }) => <span className={`badge tone-${tone}`}>{children}</span>;
 export const STATUS_TONE = { DRAFT: "attention", PUBLISHED: "success", UNPUBLISHED: "neutral", ARCHIVED: "neutral" };
+const KIND_LABELS = { STUDIO: "Internal", EXTERNAL: "External", BUILTIN: "Built-in" };
+const KIND_FILTERS = [["", "All types"], ["STUDIO", "Internal"], ["EXTERNAL", "External"], ["BUILTIN", "Built-in"]];
+// An external page that does not report its visits has none to show.
+const measured = (v) => (v === null || v === undefined ? <span className="muted" title="The website does not report its visits.">—</span> : number(v));
 export const percent = (v) => (v === null || v === undefined ? "—" : `${number(v)}%`);
 export function copyText(text, toast) {
   navigator.clipboard?.writeText(text).then(
@@ -56,20 +61,22 @@ export function LandingPages() {
   const toast = useToast();
   const { business } = useBusiness();
   const [status, setStatus] = useState("");
-  const [creating, setCreating] = useState(false);
-  const query = params({ brand: business === "ALL" ? "" : business, status });
+  const [kind, setKind] = useState("");
+  const [health, setHealth] = useState("");
+  const [creating, setCreating] = useState("");
+  const query = params({ brand: business === "ALL" ? "" : business, status, kind, health: kind === "EXTERNAL" ? health : "" });
   const list = useApi(`/landing-pages?${query}`);
   const items = list.data?.items || [];
   return (
     <>
       <PageHeader
         title="Landing pages"
-        description="AI-designed sales pages for every brand: one public address, a real checkout and its own statistics each."
+        description="Sales pages of every brand, created here or hosted elsewhere, with one place for products, orders and statistics."
       >
         <Link className="button-link" to="/marketing/performance">Performance</Link>
         <Link className="button-link" to="/marketing/ad-accounts"><Megaphone size={15} aria-hidden="true" /> Ad accounts</Link>
         {list.data?.can?.manage && (
-          <button className="primary" onClick={() => setCreating(true)}><Plus size={15} aria-hidden="true" /> Create landing page</button>
+          <button className="primary" onClick={() => setCreating("choose")}><Plus size={15} aria-hidden="true" /> Create new</button>
         )}
       </PageHeader>
       <ErrorBox error={list.error} />
@@ -81,13 +88,22 @@ export function LandingPages() {
           onChange={setStatus}
           options={[["", "Active"], ["PUBLISHED", "Published"], ["DRAFT", "Drafts"], ["UNPUBLISHED", "Unpublished"], ["ARCHIVED", "Archived"]]}
         />
+        <div className="list-toolbar">
+          <select aria-label="Page type" value={kind} onChange={(e) => setKind(e.target.value)}>{KIND_FILTERS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+          {kind === "EXTERNAL" && (
+            <select aria-label="Connection" value={health} onChange={(e) => setHealth(e.target.value)}>
+              <option value="">Any connection status</option>
+              {Object.entries(CONNECTION_STATUSES).filter(([k]) => k !== "ARCHIVED").map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+            </select>
+          )}
+        </div>
         {list.loading && !list.data ? (
           <Loading />
         ) : (
           <DataTable
             rows={items}
-            empty="No landing pages yet"
-            emptyText="Create a page for one of your brands; the AI designs its sections from your products and inputs."
+            empty={status || kind || health ? "No page matches these filters" : "No landing pages yet"}
+            emptyText={status || kind || health ? "Choose another status or type." : "Create a page here, or connect one that is hosted elsewhere."}
             onRowClick={(row) => navigate(`/marketing/landing-pages/${row._id}`)}
             columns={[
               {
@@ -96,10 +112,11 @@ export function LandingPages() {
                 render: (p) => (
                   <span className="cell-stack">
                     <Link to={`/marketing/landing-pages/${p._id}`}><strong>{p.name}</strong></Link>
-                    <small>/lp/{p.slug}/{p.kind === "BUILTIN" ? " · built-in" : ""}</small>
+                    <small>{p.kind === "EXTERNAL" ? p.url.replace(/^https?:\/\//, "") : `/lp/${p.slug}/`}</small>
                   </span>
                 ),
               },
+              { key: "kind", label: "Type", render: (p) => <Chip tone={p.kind === "EXTERNAL" ? "info" : "neutral"}>{KIND_LABELS[p.kind]}</Chip> },
               { key: "brandCode", label: "Brand" },
               { key: "products", label: "Products", render: (p) => p.products || "—" },
               {
@@ -107,7 +124,8 @@ export function LandingPages() {
                 label: "Status",
                 render: (p) => (
                   <span className="cell-stack">
-                    <Badge tone={STATUS_TONE[p.status]}>{p.status}</Badge>
+                    {p.connection ? <Chip tone={CONNECTION_STATUSES[p.connection].tone}>{CONNECTION_STATUSES[p.connection].label}</Chip> : <Badge tone={STATUS_TONE[p.status]}>{p.status}</Badge>}
+                    {p.connection && p.lastRequestAt && <small>Last request {date(p.lastRequestAt)}</small>}
                     {p.version && <small>Version {p.version}</small>}
                     {p.generating > 0 && <small><Sparkles size={12} aria-hidden="true" /> Generating {p.generating}</small>}
                   </span>
@@ -123,12 +141,13 @@ export function LandingPages() {
                     <span className="muted">Organic</span>
                   ),
               },
-              { key: "visits", label: "Visits (30 d)", align: "end", render: (p) => number(p.performance?.visits) },
+              { key: "visits", label: "Visits (30 d)", align: "end", render: (p) => measured(p.performance?.visits) },
               {
                 key: "orders",
                 label: "Orders · confirmed",
                 align: "end",
-                render: (p) => `${number(p.performance?.submitted)} · ${number(p.performance?.confirmed)}`,
+                // Contact requests and orders paid online belong to the same two totals.
+                render: (p) => `${number((p.performance?.submitted || 0) + (p.performance?.leads || 0))} · ${number((p.performance?.confirmed || 0) + (p.performance?.paid || 0))}`,
               },
               { key: "cr", label: "Conversion", align: "end", render: (p) => percent(p.performance?.conversionRate) },
               { key: "updatedAt", label: "Updated", render: (p) => date(p.updatedAt) },
@@ -145,8 +164,30 @@ export function LandingPages() {
           />
         )}
       </Panel>
-      {creating && <CreateLandingPage onClose={() => setCreating(false)} defaultBrand={business === "ALL" ? "" : business} onCreated={(id) => navigate(`/marketing/landing-pages/${id}`)} />}
+      {creating === "choose" && <ChooseType onClose={() => setCreating("")} onInternal={() => setCreating("internal")} onExternal={() => navigate("/marketing/landing-pages/connect")} />}
+      {creating === "internal" && <CreateLandingPage onClose={() => setCreating("")} defaultBrand={business === "ALL" ? "" : business} onCreated={(id) => navigate(`/marketing/landing-pages/${id}`)} />}
     </>
+  );
+}
+
+const TYPES = [
+  { key: "internal", title: "Internal landing page", text: "Create, design and publish a landing page directly inside the ERP.", points: ["AI generation", "Visual editor", "Checkout included", "Published by the ERP"], action: "Create internally" },
+  { key: "external", title: "External landing page", text: "Connect an existing or independently developed landing page to the ERP.", points: ["Your own design and hosting", "Products, prices and shipping from the ERP", "Order synchronization and Meta tracking", "Personalized API documentation"], action: "Connect externally" },
+];
+function ChooseType({ onClose, onInternal, onExternal }) {
+  return (
+    <Modal title="Create a landing page" wide onClose={onClose}>
+      <div className="modal-body lp-types">
+        {TYPES.map((t) => (
+          <section key={t.key} className="lp-type" aria-labelledby={`lp-type-${t.key}`}>
+            <h3 id={`lp-type-${t.key}`}>{t.title}</h3>
+            <p>{t.text}</p>
+            <ul>{t.points.map((p) => <li key={p}><Check size={14} aria-hidden="true" />{p}</li>)}</ul>
+            <button type="button" onClick={t.key === "internal" ? onInternal : onExternal}>{t.action}</button>
+          </section>
+        ))}
+      </div>
+    </Modal>
   );
 }
 
@@ -235,11 +276,13 @@ function CreateLandingPage({ onClose, onCreated, defaultBrand }) {
 export function LandingPerformance() {
   const { business } = useBusiness();
   const [period, setPeriod] = useState("30d");
-  const report = useApi(`/landing-pages/performance?${params({ brand: business === "ALL" ? "" : business, period })}`);
+  const [kind, setKind] = useState("");
+  const report = useApi(`/landing-pages/performance?${params({ brand: business === "ALL" ? "" : business, period, kind })}`);
   const rows = report.data?.rows || [];
   return (
     <>
       <PageHeader title="Landing page performance" description="Compare pages and marketing angles of the same products. Values come from recorded orders, ERP page counters and Meta ad-level spend." back={{ to: "/marketing/landing-pages", label: "Landing pages" }}>
+        <select aria-label="Page type" value={kind} onChange={(e) => setKind(e.target.value)}>{KIND_FILTERS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <select aria-label="Period" value={period} onChange={(e) => setPeriod(e.target.value)}>
           {[["7d", "Last 7 days"], ["30d", "Last 30 days"], ["month", "This month"], ["lastMonth", "Last month"], ["year", "This year"]].map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
@@ -253,12 +296,13 @@ export function LandingPerformance() {
             rows={rows}
             empty="No landing pages"
             columns={[
-              { key: "name", label: "Page", render: (p) => <span className="cell-stack"><Link to={`/marketing/landing-pages/${p._id}`}><strong>{p.name}</strong></Link><small>{p.brandCode} · {p.products || "—"}</small></span> },
-              { key: "visits", label: "Visits", align: "end", render: (p) => number(p.visits) },
-              { key: "checkoutStarts", label: "Checkouts", align: "end", render: (p) => number(p.checkoutStarts) },
-              { key: "submitted", label: "Orders", align: "end", render: (p) => number(p.submitted) },
+              { key: "name", label: "Page", render: (p) => <span className="cell-stack"><Link to={`/marketing/landing-pages/${p._id}`}><strong>{p.name}</strong></Link><small>{KIND_LABELS[p.kind]} · {p.brandCode} · {p.products || "—"}</small></span> },
+              { key: "visits", label: "Visits", align: "end", render: (p) => measured(p.visits) },
+              { key: "checkoutStarts", label: "Checkouts", align: "end", render: (p) => measured(p.checkoutStarts) },
+              { key: "submitted", label: "Orders", align: "end", render: (p) => <span className="cell-stack"><span>{number(p.submitted)}</span>{p.leads > 0 && <small>+ {number(p.leads)} leads</small>}</span> },
               { key: "conversionRate", label: "Conv.", align: "end", render: (p) => percent(p.conversionRate) },
               { key: "confirmed", label: "Confirmed", align: "end", render: (p) => <span className="cell-stack"><span>{number(p.confirmed)}</span><small>{percent(p.confirmationRate)}</small></span> },
+              { key: "paid", label: "Paid online", align: "end", render: (p) => number(p.paid) },
               { key: "delivered", label: "Delivered", align: "end", render: (p) => <span className="cell-stack"><span>{number(p.delivered)}</span><small>{percent(p.deliveryRate)}</small></span> },
               { key: "revenue", label: "Revenue", align: "end", render: (p) => money(p.revenue) },
               { key: "spend", label: "Ad spend", align: "end", render: (p) => <SpendValue spend={p.spend} /> },

@@ -1,0 +1,108 @@
+/* External landing pages: wizard and Integration Center. Workspace tokens only. */
+.xl-narrow { max-width: var(--p-page-narrow); margin-inline: auto; }
+.xl-stack { display: grid; gap: var(--p-space-4); min-width: 0; }
+.xl-stack > .panel, .xl-two > .panel { margin: 0; }
+.xl-stack > *, .xl-body > * { min-width: 0; }
+.xl-body { display: grid; gap: var(--p-space-4); padding: var(--p-space-4); }
+.xl-body .form-grid { padding: 0; }
+.xl-body fieldset { margin: 0; }
+.xl-two { display: grid; gap: var(--p-space-4); align-items: start; }
+@media (min-width: 1000px) { .xl-two { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); } }
+
+/* Radio cards */
+.xl-choices { display: grid; gap: var(--p-space-2); grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); border: 0; padding: 0; }
+.xl-choices legend { font-weight: var(--p-weight-medium); margin-bottom: var(--p-space-2); padding: 0; }
+.xl-choice { display: grid; grid-template-columns: auto 1fr; gap: 2px var(--p-space-2); padding: var(--p-space-3); border: 1px solid var(--p-border); border-radius: var(--p-radius); cursor: pointer; }
+.xl-choice:hover { background: var(--p-surface-hover); }
+.xl-choice:has(input:checked) { border-color: var(--p-text); box-shadow: 0 0 0 1px var(--p-text); }
+.xl-choice:has(input:focus-visible) { outline: 2px solid var(--p-focus); outline-offset: 1px; }
+.xl-choice:has(input:disabled) { opacity: .6; cursor: default; }
+.xl-choice input { margin-top: 3px; }
+.xl-choice small { grid-column: 2; color: var(--p-text-secondary); line-height: 16px; }
+
+/* Steps */
+.xl-steps { display: flex; gap: var(--p-space-2); margin: 0 0 var(--p-space-4); padding: 0; list-style: none; }
+.xl-steps li { flex: 1; min-width: 0; }
+.xl-steps button { all: unset; box-sizing: border-box; display: block; width: 100%; padding-top: var(--p-space-2); border-top: 3px solid var(--p-border); color: var(--p-text-secondary); font-size: var(--p-text-sm); cursor: pointer; }
+.xl-steps button:disabled { cursor: default; }
+.xl-steps button:focus-visible { outline: 2px solid var(--p-focus); outline-offset: 2px; }
+.xl-steps strong { display: block; color: inherit; font-weight: var(--p-weight-medium); font-size: var(--p-text-md); }
+.xl-steps .done button { border-color: var(--p-tone-success-strong); }
+.xl-steps .current button { border-color: var(--p-text); color: var(--p-text); }
+@media (max-width: 640px) { .xl-steps li:not(.current) strong { display: none; } .xl-steps li.current { flex: 2.4; } }
+.xl-nav { position: sticky; inset-block-end: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: var(--p-space-3); margin-top: var(--p-space-4); padding: var(--p-space-3) 0; background: var(--p-bg); }
+.xl-nav > div { display: flex; align-items: center; gap: var(--p-space-2); }
+
+/* Products */
+.xl-search { position: relative; }
+.xl-results { position: absolute; z-index: 10; inset-inline: 0; inset-block-start: calc(100% + 4px); max-height: 300px; overflow: auto; padding: 4px; margin: 0; list-style: none; background: var(--p-surface); border-radius: var(--p-radius); box-shadow: var(--p-shadow-popover); }
+.xl-results button { all: unset; box-sizing: border-box; display: flex; width: 100%; justify-content: space-between; gap: var(--p-space-3); padding: 8px 10px; border-radius: var(--p-radius-sm); cursor: pointer; }
+.xl-results button:is(:hover, :focus-visible) { background: var(--p-surface-hover); }
+.xl-results button:focus-visible { outline: 2px solid var(--p-focus); outline-offset: -2px; }
+.xl-products { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--p-border-secondary); border-radius: var(--p-radius); }
+.xl-products > li + li { border-top: 1px solid var(--p-border-secondary); }
+.xl-product { display: grid; grid-template-columns: 40px minmax(0, 1fr) 150px auto; gap: var(--p-space-3); align-items: center; padding: var(--p-space-3); }
+.xl-product.off { color: var(--p-text-secondary); }
+.xl-product > img, .xl-thumb { width: 40px; height: 40px; border-radius: var(--p-radius-sm); object-fit: cover; background: var(--p-surface-tertiary); display: grid; place-items: center; color: var(--p-text-secondary); }
+.xl-product code { font-size: var(--p-text-sm); color: var(--p-text-secondary); }
+.xl-product-end { display: flex; align-items: center; gap: var(--p-space-1); }
+.xl-price input { width: 100%; }
+.xl-price small { display: block; color: var(--p-text-secondary); }
+@media (max-width: 640px) { .xl-product { grid-template-columns: 40px minmax(0, 1fr) auto; } .xl-price { grid-column: 2 / -1; grid-row: 2; } }
+.xl-more { padding: var(--p-space-3); padding-inline-start: 64px; border-top: 1px dashed var(--p-border-secondary); background: var(--p-surface-secondary); }
+@media (max-width: 640px) { .xl-more { padding-inline-start: var(--p-space-3); } }
+.xl-images { display: flex; flex-wrap: wrap; gap: var(--p-space-2); }
+.xl-images label { position: relative; cursor: pointer; }
+.xl-images img { width: 56px; height: 56px; object-fit: cover; border-radius: var(--p-radius-sm); border: 1px solid var(--p-border); display: block; }
+.xl-images input { position: absolute; inset-block-start: 4px; inset-inline-start: 4px; }
+.xl-wilayas { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; max-height: 240px; overflow: auto; padding: var(--p-space-2); border: 1px solid var(--p-border-secondary); border-radius: var(--p-radius); }
+.xl-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--p-space-2); align-items: end; }
+.xl-row.field-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, .8fr) minmax(0, 1.4fr) auto auto; }
+@media (max-width: 640px) { .xl-row { grid-template-columns: 1fr 1fr auto; } .xl-row > :first-child { grid-column: 1 / -1; } .xl-row.field-row { grid-template-columns: 1fr 1fr; } }
+.xl-body > .lp-details { border: 1px solid var(--p-border-secondary); border-radius: var(--p-radius); }
+.xl-disclosure { background: var(--p-surface); border-radius: var(--p-radius-lg); box-shadow: var(--p-shadow-card); }
+.xl-disclosure > summary { display: flex; align-items: center; gap: var(--p-space-2); padding: var(--p-space-4); cursor: pointer; list-style: none; font-weight: var(--p-weight-semibold); }
+.xl-disclosure > summary::-webkit-details-marker { display: none; }
+.xl-disclosure > summary > svg { transition: transform var(--p-duration); color: var(--p-text-secondary); }
+.xl-disclosure[open] > summary > svg { transform: rotate(90deg); }
+.xl-disclosure > summary small { margin-inline-start: auto; color: var(--p-text-secondary); font-weight: var(--p-weight-regular); text-align: end; }
+.xl-disclosure > .xl-body { border-top: 1px solid var(--p-border-secondary); }
+
+/* Integration Center */
+.xl-kv { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr) auto; gap: 0 var(--p-space-4); align-items: center; margin: 0; }
+.xl-kv > div { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; min-height: 36px; border-top: 1px solid var(--p-border-secondary); }
+.xl-kv > div:first-child { border-top: 0; }
+.xl-kv dt { color: var(--p-text-secondary); }
+.xl-kv dd { margin: 0; overflow-wrap: anywhere; }
+.xl-code { position: relative; min-width: 0; }
+.xl-code pre { margin: 0; padding: var(--p-space-3); max-height: 420px; overflow: auto; border-radius: var(--p-radius); background: var(--p-surface-tertiary); font: var(--p-text-sm)/1.55 var(--p-font-mono); white-space: pre; tab-size: 2; direction: ltr; text-align: start; }
+.xl-code pre:focus-visible { outline: 2px solid var(--p-focus); }
+.xl-code-head { display: flex; align-items: center; justify-content: space-between; gap: var(--p-space-2); flex-wrap: wrap; min-height: 32px; margin-bottom: var(--p-space-2); }
+.xl-code-head strong { font-weight: var(--p-weight-medium); }
+.xl-api { display: grid; gap: var(--p-space-4); align-items: start; }
+@media (min-width: 900px) { .xl-api { grid-template-columns: 250px minmax(0, 1fr); } .xl-api nav { position: sticky; inset-block-start: calc(var(--p-topbar-height) + 16px); max-height: calc(100vh - 100px); overflow: auto; } }
+.xl-api nav h3 { margin: var(--p-space-3) 0 4px; padding-inline: var(--p-space-2); font-size: var(--p-text-sm); color: var(--p-text-secondary); font-weight: var(--p-weight-medium); }
+.xl-api nav button { all: unset; box-sizing: border-box; display: flex; gap: var(--p-space-2); align-items: center; width: 100%; padding: 6px var(--p-space-2); border-radius: var(--p-radius); cursor: pointer; }
+.xl-api nav button:hover { background: var(--p-surface-hover); }
+.xl-api nav button:focus-visible { outline: 2px solid var(--p-focus); }
+.xl-api nav button[aria-current="true"] { background: var(--p-surface-selected); font-weight: var(--p-weight-medium); }
+.xl-method { flex: none; width: 38px; font: var(--p-weight-semibold) 10px/16px var(--p-font-mono); color: var(--p-text-secondary); }
+.xl-method.POST { color: var(--p-tone-success-text); }
+.xl-url { display: flex; align-items: center; gap: var(--p-space-2); padding: 6px 6px 6px 12px; border: 1px solid var(--p-border); border-radius: var(--p-radius); }
+.xl-url code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.xl-prompt textarea { width: 100%; min-height: 460px; font: var(--p-text-sm)/1.6 var(--p-font-mono); direction: ltr; resize: vertical; }
+.xl-prompt-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--p-space-3); flex-wrap: wrap; }
+dialog.xl-full { width: 96vw; max-width: 96vw; height: 94vh; max-height: 94vh; }
+dialog.xl-full .xl-prompt textarea { min-height: calc(94vh - 190px); }
+.xl-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.xl-list > li { display: flex; align-items: center; gap: var(--p-space-3); padding: 10px var(--p-space-4); border-top: 1px solid var(--p-border-secondary); }
+.xl-list > li:first-child { border-top: 0; }
+.xl-list .grow { flex: 1; min-width: 0; }
+.xl-list small { display: block; color: var(--p-text-secondary); overflow-wrap: anywhere; }
+.xl-check { width: 18px; height: 18px; flex: none; border-radius: 50%; border: 1.5px solid var(--p-border-strong); display: grid; place-items: center; color: #fff; }
+.xl-check.done { background: var(--p-tone-success-strong); border-color: transparent; }
+.xl-secret { display: grid; gap: var(--p-space-3); }
+.xl-toolbar { display: flex; flex-wrap: wrap; gap: var(--p-space-2); align-items: center; }
+.xl-toolbar .push { margin-inline-start: auto; }
+.xl-nowrap { flex-wrap: nowrap; }
+.xl-nowrap button { white-space: nowrap; }

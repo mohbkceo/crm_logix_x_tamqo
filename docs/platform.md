@@ -240,7 +240,8 @@ excluded. Every restart (old code included) touches the ABEX agency's
 - Order editing for workflow orders (non-legacy) is not available in the UI;
   they change through their workflow.
 - Landing pages are managed per brand in Marketing → Landing pages for every
-  organization ([landing page studio](landing-studio.md)). The older Meta
+  organization ([landing page studio](landing-studio.md),
+  [external landing pages](external-landing-pages.md)). The older Meta
   Tracking settings screen, Telegram destination filters, Excel import and
   the delivery agency/ABEX screens are still built around the legacy business
   codes; the server is organization-scoped, those screens are only verified

@@ -4,7 +4,7 @@
 
 ## Lifecycle
 
-1. The built-in landing page posts its checkout to `POST /lp/nfc-plaques/api/orders` (served by the ERP, same intake service). An external landing-page server sends a signed request to `POST /api/intake/v1/orders`. The ERP recalculates the price from its own catalog, then creates **one** canonical order with the next normal order number. The order is held (`confirmationHold`) with confirmation status **New**.
+1. The built-in landing page posts its checkout to `POST /lp/nfc-plaques/api/orders` (served by the ERP, same intake service). An [external landing page](external-landing-pages.md) sends a signed request to `POST /api/intake/v1/orders`. Orders already paid online (`/orders/sync`) never enter this queue. The ERP recalculates the price from its own catalog, then creates **one** canonical order with the next normal order number. The order is held (`confirmationHold`) with confirmation status **New**.
 2. Telegram posts the order to the page's confirmation group, or to the business routing when no group is selected. The message buttons are Confirm, No answer, Callback and Cancel. Confirm and Cancel ask a second time before acting.
 3. When Shopify is enabled for the page, the worker registers the order once in Shopify as a cash-on-delivery order with payment pending. It looks for the tag `logix-erp-<order number>` first, so a timeout never creates a second Shopify order. If Shopify fails, the ERP order stays and the failure is shown with a retry button.
 4. Employees record contact outcomes: No answer, Callback, Unreachable and Wrong number. These change only the confirmation status, the attempt count and the history. They never touch stock, finance, Shopify or Meta.

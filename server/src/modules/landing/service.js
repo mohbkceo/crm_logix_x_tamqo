@@ -4,13 +4,14 @@ import mongoose from "mongoose";
 import { runUnscoped, scopedKey, withOrganization } from "../../core/tenancy/context.js";
 import { Brand } from "../../core/tenancy/models.js";
 import { LEGACY_ORGANIZATION_ID } from "../../core/tenancy/legacy.js";
-import { MetaWorkspace } from "../../models/meta.js";
+import { MetaWorkspace, workspaceBrand } from "../../models/meta.js";
 import { OrderSource } from "../../models/index.js";
 import { AppError, assert } from "../../errors.js";
 import { audit } from "../../models/security.js";
 import { resolveCatalogItem } from "../../services/catalogService.js";
 import { BUILTIN_PAGES, publicOrigin } from "../../services/landing/builtinPages.js";
 import { DEFAULT_CONVERSION_RULES } from "../../../../shared/confirmation.js";
+import { normalizePageUrl, TRACKING_EVENT_NAMES } from "../../../../shared/externalLanding.js";
 import {
   BrandResource,
   LandingAdAssociation,
@@ -24,7 +25,8 @@ import { storeImage } from "./assetStore.js";
 import { LANGUAGES, RESERVED_SLUGS, SECTIONS, SLUG_PATTERN, sectionByKey } from "../../../../shared/landingStudio.js";
 
 export const studioUrl = (slug) => `${publicOrigin()}/lp/${slug}/`;
-export const pageUrl = (page) => (page.kind === "BUILTIN" ? `${publicOrigin()}/lp/${page.slug}/` : studioUrl(page.slug));
+export const pageUrl = (page) =>
+  page.kind === "EXTERNAL" ? page.external?.url || "" : page.kind === "BUILTIN" ? `${publicOrigin()}/lp/${page.slug}/` : studioUrl(page.slug);
 // Meta workspace (integration record holder) of a brand in this organization.
 export const integrationWorkspaceId = (brandCode) => scopedKey(brandCode);
 
@@ -135,7 +137,7 @@ export async function ensureIntegrationRecord(page) {
           _id: page._id,
           name: page.name,
           url: pageUrl(page),
-          managedBy: "STUDIO",
+          managedBy: page.kind === "EXTERNAL" ? "EXTERNAL" : "STUDIO",
           profileId: null,
           enabled: false,
           events: ["PageView", "ViewContent", "InitiateCheckout", "Lead"],
@@ -265,7 +267,7 @@ async function approvedGenerations(page) {
 export async function validatePage(page) {
   const errors = [];
   const warnings = [];
-  if (page.kind === "BUILTIN") return { errors, warnings, ready: true };
+  if (page.kind !== "STUDIO") return { errors, warnings, ready: true };
   const enabled = page.sections.filter((s) => s.enabled);
   if (!enabled.length) errors.push({ code: "NO_SECTIONS", message: "Enable at least one section." });
   const { gens, assets } = await approvedGenerations(page);
@@ -570,4 +572,56 @@ export async function ensureLandingRegistry() {
       ),
     );
   }
+  await adoptIntegrations();
+}
+
+// Pages connected in Settings → Meta Tracking before external landing pages
+// existed. Each one is listed in Landing Pages under the identifier it always
+// had, so its secret, products, orders and statistics stay attached. The
+// connected website keeps its contract until the page is edited there.
+export async function adoptIntegrationRecord(workspace, record) {
+  if (record.builtinKey || record.managedBy) return;
+  const address = normalizePageUrl(record.url);
+  const rules = record.rules?.length ? record.rules : DEFAULT_CONVERSION_RULES;
+  const enabled = new Set([...(record.enabled ? record.events || [] : []), ...rules.filter((x) => x.enabled).map((x) => x.eventName)]);
+  const connected = Boolean(record.profileId);
+  const live = { name: record.name || "Landing page", "external.url": address.url || record.url || "", "external.tracking.choice": connected ? "CONNECTED" : "SKIPPED" };
+  const insert = (urlKey) =>
+    LandingPage.updateOne(
+      { _id: record._id },
+      {
+        $setOnInsert: {
+          brandCode: workspaceBrand(workspace), name: live.name, slug: `ext-${record._id}`, kind: "EXTERNAL",
+          status: record.intakeEnabled ? "PUBLISHED" : "DRAFT", language: "ar-DZ", sections: [], inputs: [], versionCount: 0,
+          external: {
+            url: live["external.url"], ...(urlKey ? { urlKey } : {}), allowedOrigins: address.origin ? [address.origin] : [],
+            objective: "PHYSICAL", currency: "DZD", checkoutOwner: "ERP", pricingOwner: "ERP",
+            shipping: { enabled: true, home: true, desk: true, wilayas: [], overrides: [], free: { mode: "NONE" }, unknownFee: "CONFIRM" },
+            fields: { shop: "OPTIONAL", email: "HIDDEN", address: "HIDDEN", notes: "OPTIONAL", custom: [] },
+            tracking: { choice: live["external.tracking.choice"], ownership: "ERP", consentRequired: true, events: TRACKING_EVENT_NAMES.map((name) => ({ name, enabled: enabled.has(name), owner: "ERP" })) },
+            prompt: {}, adopted: true, version: 1, setupStep: 4, setupCompletedAt: new Date(), ...(record.intakeEnabled ? { activatedAt: new Date() } : {}),
+          },
+        },
+      },
+      { upsert: true },
+    );
+  await withOrganization(workspace.organizationId ?? LEGACY_ORGANIZATION_ID, async () => {
+    try {
+      await insert(address.key);
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      await insert(null);
+    }
+    // Later changes made in Settings → Meta Tracking.
+    await LandingPage.updateOne(
+      { _id: record._id, "external.adopted": true },
+      { $set: { ...live, status: record.intakeEnabled ? "PUBLISHED" : "DRAFT" } },
+      { timestamps: false },
+    );
+  });
+}
+async function adoptIntegrations() {
+  const workspaces = await MetaWorkspace.find({ "pages.0": { $exists: true } }).lean();
+  for (const workspace of workspaces)
+    for (const record of workspace.pages) await adoptIntegrationRecord(workspace, record);
 }

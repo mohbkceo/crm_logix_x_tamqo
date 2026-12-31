@@ -8,7 +8,7 @@ Open **Settings → Integrations → Meta Tracking**. It has four areas: **Data 
 4. **Active Meta tracking profile** on the card switches the page at once. New visits load the new Pixel. Each visit carries a signed assignment (HMAC, valid 48 hours) naming its profile and dataset, so a checkout opened before the switch and every earlier order keep their dataset. Nothing is replayed or rerouted. Only one profile is active per page.
 5. Visit the page, accept the advertising-cookie banner and verify the Pixel and events in Meta Events Manager. Nothing loads from Meta before consent. Disable any other tag (Shopify Meta channel, tag manager) that independently sends Purchase for the same orders.
 
-**External integrations** (pages hosted elsewhere) still use the signed HMAC intake: open **Setup**, issue a secret and set `LOGIX_ERP_URL`, `LOGIX_ERP_PAGE_ID` and `LOGIX_ERP_PAGE_SECRET` on that server. The table appears only when such pages exist. New external pages are created through the API; the main UI no longer offers adding a page by URL.
+**Pages hosted elsewhere** are connected and managed in **Marketing → Landing pages** ([external landing pages](external-landing-pages.md)). The table here lists only the integrations created before that, until they are edited there. Their signed requests keep working unchanged.
 
 Edit a shared profile to switch every page using it. A profile can be removed from the ERP after its pages have been unlinked. Browser tracking is controlled by each page’s enable switch.
 

@@ -721,8 +721,8 @@ function AutoOrderDetails({ id, permissions, employees, onClose, onChanged, onCh
               <Section title="Customer">
                 <Row label="Name">{order.customer.name}</Row>
                 <Row label="Phone">{order.customer.phoneA}</Row>
-                <Row label="Location">{`${order.location.commune}, ${order.location.wilayaName}`}</Row>
-                <Row label="Delivery">{order.delivery.type === "HOME" ? "Home" : "Stop desk"}</Row>
+                {order.location && <Row label="Location">{`${order.location.commune}, ${order.location.wilayaName}`}</Row>}
+                <Row label="Delivery">{!order.delivery?.type ? "Not shipped" : order.delivery.type === "HOME" ? "Home" : "Stop desk"}</Row>
                 {order.note && <Row label="Note">{order.note}</Row>}
               </Section>
               <Section title="Products & value">

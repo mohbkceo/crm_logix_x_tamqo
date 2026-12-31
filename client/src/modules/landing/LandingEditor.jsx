@@ -21,6 +21,7 @@ import {
 import { Chip, STATUS_TONE, SpendValue, copyText, matchLabel, percent } from "./LandingPages";
 import { SectionsTab } from "./SectionsTab";
 import { IntegrationsTab } from "./IntegrationsTab";
+import { ExternalLanding } from "./external/ExternalLanding";
 import { IMAGE_CATEGORIES, LANGUAGES, TEXT_CATEGORIES } from "../../../../shared/landingStudio.js";
 import "./landing.css";
 
@@ -89,6 +90,7 @@ export function LandingEditor() {
   const [publishReport, setPublishReport] = useState(null);
   if (editor.loading && !editor.data) return <Loading />;
   if (!editor.data) return <ErrorBox error={editor.error || "Landing page not found."} />;
+  if (editor.data.page.kind === "EXTERNAL") return <ExternalLanding editor={editor} />;
   const { page, validation, can, ai } = editor.data;
   const builtin = page.kind === "BUILTIN";
   const tabs = builtin ? TABS_BUILTIN : TABS_STUDIO;

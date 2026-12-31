@@ -65,6 +65,11 @@ import {
 } from "./metaAssets.js";
 import { performanceFor } from "./performance.js";
 import { previewToken } from "./publicRoutes.js";
+import { externalRoutes } from "./external/routes.js";
+import { archiveExternal, duplicateExternal, externalPayload, unarchiveExternal } from "./external/service.js";
+import { clearContextCache } from "./external/api.js";
+import { CONNECTION_STATUSES, connectionStatus } from "../../../../shared/externalLanding.js";
+import { MetaWorkspace } from "../../models/meta.js";
 
 export const landingPageRoutes = Router();
 
@@ -100,6 +105,17 @@ async function loadPage(req, { lean = false } = {}) {
 const editable = (page) => assert(page.status !== "ARCHIVED", "Restore the page from the archive to edit it.", 409);
 const studioOnly = (page) => assert(page.kind === "STUDIO", "Built-in pages keep their repository design; edit their checkout and integrations only.", 409);
 
+landingPageRoutes.use(externalRoutes);
+// The editor of internal pages (design, publication, checkout) does not apply
+// to a page hosted elsewhere.
+const INTERNAL_ONLY = /^\/([a-f\d]{24})\/(settings|inputs|sections|checkout|generate|generations|validation|publish|unpublish|versions|preview-token|integrations)(\/|$)/i;
+landingPageRoutes.use(async (req, _res, next) => {
+  const match = INTERNAL_ONLY.exec(req.path);
+  if (match && (await LandingPage.exists({ _id: match[1], kind: "EXTERNAL" })))
+    throw new AppError("This page is hosted outside the ERP. Use its integration settings.", 409, "EXTERNAL_PAGE");
+  next();
+});
+
 // ---------------------------------------------------------------------------
 // Collection
 
@@ -109,17 +125,30 @@ const listQuery = z.object({
   period: z.string().max(20).optional(),
   start: z.string().max(10).optional(),
   end: z.string().max(10).optional(),
+  kind: z.enum(["ALL", "INTERNAL", "STUDIO", "BUILTIN", "EXTERNAL"]).optional(),
+  health: z.enum(Object.keys(CONNECTION_STATUSES)).optional(),
 });
+const kindFilter = (kind) => (!kind || kind === "ALL" ? {} : kind === "INTERNAL" ? { kind: { $ne: "EXTERNAL" } } : { kind });
+// Integration records of the listed external pages.
+async function externalRecords(pages) {
+  const ids = pages.filter((p) => p.kind === "EXTERNAL").map((p) => p._id);
+  if (!ids.length) return {};
+  const workspaces = await MetaWorkspace.find({ "pages._id": { $in: ids } }).select("pages").lean();
+  return Object.fromEntries(workspaces.flatMap((w) => w.pages).map((p) => [String(p._id), p]));
+}
 
 landingPageRoutes.get("/", async (req, res) => {
   const q = listQuery.parse(req.query);
   const allowed = brands(req);
   const brandFilter = q.brand && q.brand !== "ALL" ? (requireBusinesses(req.user, [q.brand]), [q.brand]) : allowed;
   const status = !q.status ? { status: { $ne: "ARCHIVED" } } : q.status === "ALL" ? {} : { status: q.status };
-  const pages = await LandingPage.find({ brandCode: { $in: brandFilter }, ...status })
-    .select("brandCode name slug kind status language productIds checkout.offers checkout.objective publishedVersionNumber publishedAt updatedAt createdAt sections.enabled")
+  let pages = await LandingPage.find({ brandCode: { $in: brandFilter }, ...status, ...kindFilter(q.kind) })
+    .select("external.url external.objective external.adopted external.setupCompletedAt external.pausedAt brandCode name slug kind status language productIds checkout.offers checkout.objective publishedVersionNumber publishedAt updatedAt createdAt sections.enabled")
     .sort({ updatedAt: -1 })
     .lean();
+  const records = await externalRecords(pages);
+  const connection = (p) => (p.kind === "EXTERNAL" ? connectionStatus({ page: p, record: records[String(p._id)] }) : null);
+  if (q.health) pages = pages.filter((p) => connection(p) === q.health);
   const period = reportingRange({ period: q.period || "30d", start: q.start, end: q.end });
   const [performance, associations, running] = await Promise.all([
     performanceFor(pages, period, { includeSpend: false }),
@@ -129,7 +158,7 @@ landingPageRoutes.get("/", async (req, res) => {
       { $group: { _id: "$landingPageId", count: { $sum: 1 } } },
     ]),
   ]);
-  const productNames = await productNameMap(pages);
+  const productNames = await productNameMap(pages, Object.values(records).flatMap((r) => r?.products || []));
   res.json({
     period: { start: period.start, end: period.end },
     items: pages.map((p) => ({
@@ -140,8 +169,10 @@ landingPageRoutes.get("/", async (req, res) => {
       kind: p.kind,
       status: p.status,
       url: pageUrl(p),
-      objective: p.checkout?.objective,
-      products: (p.checkout?.offers || []).map((o) => o.label).filter(Boolean).slice(0, 4).join(", ") || (p.productIds || []).map((x) => productNames[String(x)]).filter(Boolean).join(", "),
+      objective: p.external?.objective || p.checkout?.objective,
+      connection: connection(p),
+      lastRequestAt: records[String(p._id)]?.health?.lastRequestAt || null,
+      products: (records[String(p._id)]?.products?.map((m) => ({ label: m.label || productNames[String(m.catalogItemId)] || m.key })) || p.checkout?.offers || []).map((o) => o.label).filter(Boolean).slice(0, 4).join(", ") || (p.productIds || []).map((x) => productNames[String(x)]).filter(Boolean).join(", "),
       version: p.publishedVersionNumber || null,
       publishedAt: p.publishedAt || null,
       updatedAt: p.updatedAt,
@@ -153,8 +184,8 @@ landingPageRoutes.get("/", async (req, res) => {
   });
 });
 
-async function productNameMap(pages) {
-  const ids = [...new Set(pages.flatMap((p) => (p.productIds || []).map(String)))];
+async function productNameMap(pages, mappings = []) {
+  const ids = [...new Set([...pages.flatMap((p) => p.productIds || []), ...mappings.map((m) => m.catalogItemId)].filter(Boolean).map(String))];
   if (!ids.length) return {};
   const items = await listCatalog({ includeInactive: true });
   return Object.fromEntries(items.filter((i) => ids.includes(String(i._id))).map((i) => [String(i._id), i.name]));
@@ -206,16 +237,16 @@ landingPageRoutes.post("/", async (req, res) => {
 landingPageRoutes.get("/performance", async (req, res) => {
   const q = listQuery.parse(req.query);
   const allowed = q.brand && q.brand !== "ALL" ? (requireBusinesses(req.user, [q.brand]), [q.brand]) : brands(req);
-  const pages = await LandingPage.find({ brandCode: { $in: allowed }, status: { $ne: "ARCHIVED" } }).select("brandCode name slug kind status productIds checkout.offers").lean();
+  const pages = await LandingPage.find({ brandCode: { $in: allowed }, status: { $ne: "ARCHIVED" }, ...kindFilter(q.kind) }).select("external.url brandCode name slug kind status productIds checkout.offers").lean();
   const period = reportingRange({ period: q.period || "30d", start: q.start, end: q.end });
-  const performance = await performanceFor(pages, period);
+  const [performance, records] = await Promise.all([performanceFor(pages, period), externalRecords(pages)]);
   res.json({
     period: { start: period.start, end: period.end },
-    rows: pages.map((p) => ({ _id: p._id, name: p.name, brandCode: p.brandCode, status: p.status, url: pageUrl(p), products: (p.checkout?.offers || []).map((o) => o.label).join(", "), ...performance[String(p._id)] })),
+    rows: pages.map((p) => ({ _id: p._id, name: p.name, kind: p.kind, brandCode: p.brandCode, status: p.status, url: pageUrl(p), products: (records[String(p._id)]?.products || p.checkout?.offers || []).map((o) => o.label || o.key).join(", "), ...performance[String(p._id)] })),
     notes: {
-      visits: "Page loads served by the ERP, crawlers excluded, no cookies.",
+      visits: "Page loads served by the ERP, crawlers excluded, no cookies. External pages report their own visits; “—” means the website does not report them.",
       spend: "Spend comes from Meta at ad level: an ad counts for the page its destination URL points to. Spend of ads without a readable destination is shown as unattributed and is never split between pages.",
-      revenue: "Delivered product revenue after refunds. Confirmed value is the order value confirmed by phone.",
+      revenue: "Delivered product revenue after refunds. Orders paid online on an external website count once, when they are paid. Confirmed value is the order value confirmed by phone.",
     },
   });
 });
@@ -352,7 +383,8 @@ async function editorPayload(req, page) {
 }
 
 landingPageRoutes.get("/:id", async (req, res) => {
-  res.json(await editorPayload(req, await loadPage(req)));
+  const page = await loadPage(req);
+  res.json(page.kind === "EXTERNAL" ? await externalPayload(page, req.user) : await editorPayload(req, page));
 });
 
 const settingsBody = z.object({
@@ -730,19 +762,30 @@ landingPageRoutes.post("/:id/unpublish", async (req, res) => {
 landingPageRoutes.post("/:id/archive", async (req, res) => {
   requirePublish(req);
   const page = await loadPage(req);
+  if (page.kind === "EXTERNAL") {
+    await archiveExternal(page, req.actor);
+    clearContextCache();
+    return res.json(await externalPayload(page, req.user));
+  }
   await archivePage(page, req.actor);
   res.json(await editorPayload(req, page));
 });
 landingPageRoutes.post("/:id/unarchive", async (req, res) => {
   requirePublish(req);
   const page = await loadPage(req);
+  if (page.kind === "EXTERNAL") {
+    await unarchiveExternal(page, req.actor);
+    clearContextCache();
+    return res.json(await externalPayload(page, req.user));
+  }
   await unarchivePage(page, req.actor);
   res.json(await editorPayload(req, page));
 });
 landingPageRoutes.post("/:id/duplicate", async (req, res) => {
   requireManage(req);
   const page = await loadPage(req);
-  const body = z.object({ name: z.string().trim().min(2).max(120).optional(), slug: z.string().trim().toLowerCase().max(60).optional() }).parse(req.body || {});
+  const body = z.object({ name: z.string().trim().min(2).max(120).optional(), slug: z.string().trim().toLowerCase().max(60).optional(), url: z.string().trim().max(2048).optional() }).parse(req.body || {});
+  if (page.kind === "EXTERNAL") return res.status(201).json({ _id: (await duplicateExternal(page, body, req.actor))._id });
   const copy = await duplicateLandingPage(page, body, req.actor);
   res.status(201).json({ _id: copy._id, slug: copy.slug });
 });
@@ -889,7 +932,7 @@ landingPageRoutes.get("/:id/orders", async (req, res) => {
   const page = await loadPage(req, { lean: true });
   assert(may(req, [P.autoOrders.view, P.orders.viewAll, P.orders.viewOwn]), "Order access is required to list orders.", 403);
   const orders = await Order.find({ "acquisition.landingPageId": page._id, deletedAt: { $exists: false } })
-    .select("orderNumber status confirmation.status totalOrderValue createdAt acquisition.landingVersion acquisition.attributionMatch acquisition.adAssociation.adSetName acquisition.tracking.datasetId")
+    .select("orderNumber status confirmation.status totalOrderValue createdAt acquisition.landingVersion acquisition.attributionMatch acquisition.adAssociation.adSetName acquisition.tracking.datasetId acquisition.channel acquisition.intent")
     .sort({ createdAt: -1 })
     .limit(25)
     .lean();

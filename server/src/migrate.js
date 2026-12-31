@@ -97,7 +97,8 @@ export async function migrate() {
       { upsert: true, timestamps: false },
     );
   await Order.updateMany(
-    { "delivery.agencyId": { $exists: false } },
+    // Digital orders have no courier.
+    { "delivery.agencyId": { $exists: false }, requiresShipping: { $ne: false } },
     {
       $set: {
         "delivery.agencyId": agency._id,

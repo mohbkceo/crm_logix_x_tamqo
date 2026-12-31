@@ -1,7 +1,7 @@
 import express, { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { runUnscoped, withOrganization } from "../../core/tenancy/context.js";
 import { Organization } from "../../core/tenancy/models.js";
@@ -19,6 +19,7 @@ import {
   unavailableMethods,
 } from "../../services/intake/intakeService.js";
 import { signAssignment, verifyAssignment } from "../../services/landing/builtinPages.js";
+import { regions } from "../../services/landing/regions.js";
 import { LandingAsset, LandingPage, LandingPageVersion } from "./models.js";
 import { assetRoot, localKey } from "./assetStore.js";
 import { countLandingEvent } from "./counters.js";
@@ -34,9 +35,6 @@ export const studioPublicRoutes = Router();
 
 const STATIC = path.resolve(import.meta.dirname, "public");
 const FONTS = path.resolve(import.meta.dirname, "../../../../landing-pages/nfc-plaques/public/fonts");
-const REGIONS = path.resolve(import.meta.dirname, "../../../../landing-pages/nfc-plaques/config/regions-58.json");
-let regionsCache;
-const regions = () => (regionsCache ??= existsSync(REGIONS) ? JSON.parse(readFileSync(REGIONS, "utf8")) : []);
 const assetVersion = (() => {
   try {
     return createHash("sha256")

@@ -58,7 +58,7 @@ export async function allocateOrderNumber() {
 // Location and delivery are always required in the legacy workspace and
 // whenever an item ships elsewhere.
 const shippingInput = z.object({ location: z.object({}).passthrough(), delivery: z.object({}).passthrough() });
-export async function materialize(input, session, existing, { persistCustomer = true } = {}) {
+export async function materialize(input, session, existing, { persistCustomer = true, noDelivery = false } = {}) {
   const legacy = currentIsLegacy();
   const organization = legacy ? null : await Organization.findById(activeOrganizationId()).lean();
   const country = organization?.country || "DZ";
@@ -75,7 +75,9 @@ export async function materialize(input, session, existing, { persistCustomer = 
     );
     return found;
   };
-  let wilaya = legacy ? await loadWilaya() : null;
+  // `noDelivery`: an order of an external landing page without a parcel
+  // (digital product, contact request, delivery arranged by the team).
+  let wilaya = legacy && !noDelivery ? await loadWilaya() : null;
   const source = await (
     p.sourceId
       ? OrderSource.findById(p.sourceId)
@@ -126,7 +128,7 @@ export async function materialize(input, session, existing, { persistCustomer = 
       specifications: item.specifications ?? old?.specifications ?? '',
     });
   }
-  const requiresShipping = legacy || items.some((i) => i.requiresShipping);
+  const requiresShipping = !noDelivery && (legacy || items.some((i) => i.requiresShipping));
   if (!legacy && requiresShipping) wilaya = await loadWilaya();
   const customer = {
     ...p.customer,
@@ -242,20 +244,26 @@ export const productionTracking = (items) =>
 // `intake` (landing-page orders only) adds acquisition, confirmation and
 // Shopify data and places the order on confirmation hold: no production
 // stage, no courier parcel, no operational visibility until confirmed by phone.
+// An order already paid on an external website (`intake.hold: false`) is
+// commercially confirmed by the payment: it goes straight to the operational
+// orders and never to the telephone confirmation queue.
 export async function createOrder(input, actor = "admin", { notify = false, expectedImages = 0, intake = null, onCreated } = {}) {
   const orderNumber = await allocateOrderNumber();
   return transaction(async (session) => {
-    const data = await materialize(input, session);
+    const data = await materialize(input, session, undefined, { noDelivery: intake?.noDelivery });
     if (intake) intake.validate?.(data);
+    const held = Boolean(intake) && intake.hold !== false;
+    const paid = Boolean(intake) && !held;
+    const now = new Date();
     const [order] = await Order.create(
       [
         {
           ...data,
-          ...(intake ? {
-            acquisition: intake.acquisition,
-            confirmation: { status: "NEW", attempts: 0, currency: "DZD",
-              history: [{ status: "NEW", at: new Date(), actor, via: "SYSTEM" }] },
-            shopify: intake.shopify,
+          ...(intake ? { acquisition: intake.acquisition, shopify: intake.shopify } : {}),
+          ...(held ? {
+            confirmation: { status: "NEW", attempts: 0, currency: intake.currency || "DZD",
+              ...(intake.assignee ? { assignee: intake.assignee, assignedAt: now } : {}),
+              history: [{ status: "NEW", at: now, actor, via: "SYSTEM" }] },
             confirmationHold: true,
           } : productionTracking(data.items) ? {
             tracking: productionTracking(data.items),
@@ -265,7 +273,8 @@ export async function createOrder(input, actor = "admin", { notify = false, expe
           createdBy: typeof actor === "object" ? actor : undefined,
           lastUpdatedBy: typeof actor === "object" ? actor : undefined,
           originalData: data,
-          statusHistory: [{ status: "NEW", at: new Date(), actor }],
+          status: paid ? "CONFIRMED" : "NEW",
+          statusHistory: [{ status: "NEW", at: now, actor }, ...(paid ? [{ status: "CONFIRMED", at: now, actor }] : [])],
         },
       ],
       { session },
@@ -275,11 +284,13 @@ export async function createOrder(input, actor = "admin", { notify = false, expe
         {
           orderId: order._id,
           kind: "CREATED",
-          type: intake ? "AUTO_ORDER_RECEIVED" : "ORDER_CREATED",
+          type: paid ? "EXTERNAL_ORDER_RECEIVED" : intake ? "AUTO_ORDER_RECEIVED" : "ORDER_CREATED",
           actor,
-          toStatus: "NEW",
+          toStatus: order.status,
           source: intake ? "LANDING_PAGE" : "INTERNAL",
-          message: intake ? `Order received from ${intake.acquisition.landingPageName}` : "Order created",
+          message: paid
+            ? `Order paid online, received from ${intake.acquisition.landingPageName}`
+            : intake ? `Order received from ${intake.acquisition.landingPageName}` : "Order created",
         },
       ],
       { session },
@@ -680,7 +691,9 @@ export async function transition(id, to, actor = "admin", sessionOverride, { con
     assert(
       actor === "courier"
         ? canProviderTransition(order.status, to)
-        : canTransition(order.status, to, order.businessType),
+        : canTransition(order.status, to, order.businessType) ||
+          // Nothing to prepare or ship: delivered as soon as it is provided.
+          (order.requiresShipping === false && to === "DELIVERED" && ["CONFIRMED", "PREPARING"].includes(order.status)),
       `Cannot change ${order.status} to ${to}.`,
       409,
     );

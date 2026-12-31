@@ -205,7 +205,7 @@ test("a profile switch never moves an open checkout or earlier orders to another
   // New visit after the switch, and a tampered assignment, use dataset B.
   const visitB = (await supertest(app).get(`${LP}/api/config`).expect(200)).body.tracking.assignment;
   await order(checkout({ assignment: visitB, phone: "0770 11 22 33" })).expect(201);
-  await order(checkout({ assignment: visitA.replace(/.$/, (c) => (c === "A" ? "B" : "A")), phone: "0770 11 22 44" })).expect(201);
+  await order(checkout({ assignment: visitA.replace(/^./, (c) => (c === "A" ? "B" : "A")), phone: "0770 11 22 44" })).expect(201);
   // An expired assignment is ignored.
   const old = signAssignment({ pageId, profileId: profileA, datasetId: "2541504853009874", issuedAt: Date.now() - 49 * 3600000 });
   await order(checkout({ assignment: old, phone: "0770 11 22 55" })).expect(201);

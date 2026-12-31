@@ -1045,6 +1045,7 @@ export function OrderDetails() {
                   <div><dt>Placed by</dt><dd>{o.createdBy?.name || "Legacy / Unknown"}</dd></div>
                   {o.location && <div><dt>Agency</dt><dd>{o.delivery?.agencyName || "Legacy / Unknown"}</dd></div>}
                 </dl>
+                {!o.location && o.note && <p className="note">{o.note}</p>}
                 {o.customerId && can(user, P.customers.view) && (
                   <Link className="text-link" to={`/commercial/customers?id=${o.customerId?._id || o.customerId}`}>View customer profile</Link>
                 )}

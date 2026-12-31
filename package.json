@@ -23,6 +23,7 @@
     "test:tracking-layout-browser": "node scripts/tracking-layout-browser-check.js",
     "test:tracking-browser": "node scripts/tracking-browser-check.js",
     "test:readiness-browser": "node scripts/readiness-browser-check.js",
+    "test:external-landing-browser": "node scripts/external-landing-browser-check.js",
     "format": "prettier --write \"client/src/**/*.{js,jsx,css}\" \"server/**/*.js\" \"scripts/*.js\"",
     "migrate": "node server/src/migrate.js",
     "platform:migrate": "node server/src/migrations/platform.js",

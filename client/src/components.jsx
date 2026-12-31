@@ -294,7 +294,9 @@ const formatValue = (value, format) =>
     ? money(value)
     : format === "percent"
       ? `${number(value)}%`
-      : number(value);
+      : format === "text"
+        ? value
+        : number(value);
 export function Metric({
   label,
   value,

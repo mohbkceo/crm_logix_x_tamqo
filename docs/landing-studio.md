@@ -17,6 +17,10 @@ Logix. Its address, design, assets, checkout, tracking assignments, orders and
 history are unchanged; its product mapping, intake, tracking and routing can
 be edited from the studio (they are the same records as before).
 
+Pages hosted elsewhere are in the same list. See
+[external landing pages](external-landing-pages.md). This guide covers the
+pages designed in the ERP.
+
 ## User journey
 
 1. **Settings → AI Configuration**: enter the brand's OpenAI API key (verified
@@ -24,7 +28,7 @@ be edited from the studio (they are the same records as before).
    `gpt-image-2.6-sunburst`), default quality and an
    optional monthly limit. *Test connection* lists the account's GPT Image
    models and costs nothing.
-2. **Create landing page**: brand, name, products, goal (product order or lead
+2. **Create new → Create internally**: brand, name, products, goal (product order or lead
    request), language. The page starts with inherited inputs: the brand name,
    the brand library, each product's catalog description, and the ERP prices.
 3. **Inputs**: add text inputs (angles, audience, pain points, offers, tone,

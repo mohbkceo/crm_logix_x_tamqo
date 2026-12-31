@@ -63,18 +63,26 @@ function userData(order) {
 
 // The immutable server event. Purchase is a commitment made over the phone,
 // so it uses Meta's phone_call action source. Delivery and return outcomes
-// are produced by the ERP itself (system_generated).
-export function buildEvent(order, eventName, occurredAt) {
+// are produced by the ERP itself (system_generated). What the customer did on
+// an external website (submission, online payment) is a website event when
+// the page and browser are known, as Meta requires both for that source.
+const WEBSITE_MILESTONES = ["SUBMITTED", "PAYMENT_VERIFIED"];
+export function buildEvent(order, eventName, occurredAt, milestone) {
+  const onWebsite = WEBSITE_MILESTONES.includes(milestone);
+  const pageAddress = onWebsite && order.acquisition?.matching?.userAgent && order.acquisition?.attribution?.eventSourceUrl;
   const value = order.confirmation?.verifiedValue ?? order.totalOrderValue;
   const contentIds = [...new Set((order.acquisition?.productKeys || []).filter(Boolean))];
   return {
     event_name: eventName,
     event_time: Math.floor(new Date(occurredAt).getTime() / 1000),
     event_id: eventIdFor(order, eventName),
-    action_source: eventName === "Purchase" || eventName === "OrderConfirmed" ? "phone_call" : "system_generated",
+    action_source: onWebsite
+      ? pageAddress ? "website" : "system_generated"
+      : eventName === "Purchase" || eventName === "OrderConfirmed" ? "phone_call" : "system_generated",
+    ...(pageAddress ? { event_source_url: pageAddress } : {}),
     user_data: userData(order),
     custom_data: {
-      currency: order.confirmation?.currency || "DZD",
+      currency: order.confirmation?.currency || order.acquisition?.currency || "DZD",
       value,
       order_id: order.orderNumber,
       content_type: "product",
@@ -90,7 +98,7 @@ export function buildEvent(order, eventName, occurredAt) {
 // never produce events here.
 export async function enqueueMilestone(order, milestone, occurredAt, session) {
   const acquisition = order.acquisition;
-  if (acquisition?.channel !== "LANDING_PAGE") return [];
+  if (!["LANDING_PAGE", "EXTERNAL_CHECKOUT"].includes(acquisition?.channel)) return [];
   const rules = (acquisition.tracking?.rules || []).filter(
     (rule) => rule.milestone === milestone && rule.enabled,
   );
@@ -114,7 +122,7 @@ export async function enqueueMilestone(order, milestone, occurredAt, session) {
     else if (!base.datasetId || !base.profileId) suppressedReason = "NO_TRACKING_DESTINATION";
     const doc = suppressedReason
       ? { ...base, state: "SUPPRESSED", suppressedReason }
-      : { ...base, payload: buildEvent(order, rule.eventName, occurredAt) };
+      : { ...base, payload: buildEvent(order, rule.eventName, occurredAt, milestone) };
     // $setOnInsert keeps the first logical event; a repeat is a no-op.
     const result = await MetaEvent.updateOne(
       { eventId: base.eventId },

@@ -101,7 +101,8 @@ export async function processOrderCreatedJob(
       skipReason: "ORDER_UNAVAILABLE",
     });
   if (!job.deliveries.length) {
-    if (job.eventType === "ORDER_CREATED") await queueDesignOrder(order);
+    // Orders paid on an external website need no phone confirmation first.
+    if (job.eventType === "ORDER_CREATED" || order.acquisition?.channel === "EXTERNAL_CHECKOUT") await queueDesignOrder(order);
     // Landing-page orders go to the page's confirmation group when one is
     // configured, otherwise to the usual business-type destinations.
     const routed = job.eventType === "AUTO_ORDER_RECEIVED" && job.destinationIds?.length;

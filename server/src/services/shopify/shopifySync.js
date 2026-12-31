@@ -1,5 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { withOrganization } from "../../core/tenancy/context.js";
+import { currentIsLegacy, withOrganization } from "../../core/tenancy/context.js";
 import { LEGACY_ORGANIZATION_ID } from "../../core/tenancy/legacy.js";
 import { Order, OrderEvent } from "../../models/index.js";
 
@@ -14,6 +14,9 @@ export const shopifyConfigured = () => {
   const c = shopifyConfig();
   return /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(c.domain) && Boolean(c.token);
 };
+// The configured store belongs to the legacy workspace: the worker copies only
+// its orders, so no other organization may queue one.
+export const shopifyAvailable = () => shopifyConfigured() && currentIsLegacy();
 
 const LOCK_MS = 2 * 60000;
 const MAX_ATTEMPTS = 10;

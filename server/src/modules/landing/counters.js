@@ -9,6 +9,8 @@ const BOT = /bot|crawl|spider|slurp|facebookexternalhit|facebookcatalog|whatsapp
 export const dayKey = (date = new Date()) =>
   new Date(date.getTime() + 3600000).toISOString().slice(0, 10); // Africa/Algiers (UTC+01:00)
 
+export const isAutomatedAgent = (agent) => BOT.test(String(agent || ""));
+
 // Crawlers, link previews and prefetches are not people.
 export function isAutomatedRequest(req) {
   const agent = String(req?.get?.("user-agent") || "");
@@ -26,3 +28,8 @@ export function countLandingEvent(organizationId, landingPageId, field, req) {
     ),
   ).catch(() => {});
 }
+
+// Counters reported by the server of an external page. Runs inside the
+// page's organization.
+export const countStatistics = (landingPageId, counts) =>
+  LandingVisitDaily.updateOne({ landingPageId, day: dayKey() }, { $inc: counts }, { upsert: true });

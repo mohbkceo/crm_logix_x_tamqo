@@ -146,7 +146,25 @@ const historySchema = new Schema(
 // changes never reroute a pending order.
 const acquisitionSchema = new Schema(
   {
-    channel: { type: String, enum: ["LANDING_PAGE"], required: true },
+    // LANDING_PAGE: a request to confirm by phone. EXTERNAL_CHECKOUT: an
+    // order already paid online on an external website; it never enters the
+    // telephone confirmation queue.
+    channel: { type: String, enum: ["LANDING_PAGE", "EXTERNAL_CHECKOUT"], required: true },
+    intent: { type: String, enum: ["ORDER", "LEAD"] },
+    currency: String,
+    // Order of an external checkout. Payment, fulfillment and subscription
+    // activation are recorded independently of the ERP order status.
+    externalOrder: {
+      id: String,
+      paymentStatus: { type: String, enum: ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"] },
+      paymentMethod: String,
+      paymentReference: String,
+      paidAt: Date,
+      deliveredAt: Date,
+      cancelledAt: Date,
+      lastSyncAt: Date,
+    },
+    subscription: { reference: String, activatedAt: Date, expiresAt: Date },
     business: String,
     landingPageId: Schema.Types.ObjectId,
     landingPageName: String,

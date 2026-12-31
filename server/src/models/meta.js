@@ -42,6 +42,14 @@ const productMappingSchema = new Schema(
     // ERP price for this offer. Empty means the ERP catalog price.
     unitPrice: Number,
     shopifyVariantId: String,
+    // External landing pages only. Absent values keep the historical
+    // behaviour: active, 1 to 100 units, catalog name and description.
+    variantId: Schema.Types.ObjectId,
+    description: { type: String, maxlength: 500 },
+    images: { type: [String], default: undefined },
+    minQuantity: { type: Number, min: 1 },
+    maxQuantity: { type: Number, min: 1 },
+    active: Boolean,
   },
   { _id: false },
 );
@@ -51,7 +59,8 @@ const pageSchema = new Schema({
   // Stable key of a landing page whose source is in this repository
   // (landing-pages/<key>). Built-in pages are registered automatically.
   builtinKey: String,
-  // "STUDIO": the integration record of a page managed in Landing Pages.
+  // "STUDIO" or "EXTERNAL": the integration record of a page managed in
+  // Landing Pages. Absent: managed in Settings → Meta Tracking.
   managedBy: String,
   url: String,
   profileId: Schema.Types.ObjectId,
@@ -80,6 +89,10 @@ const pageSchema = new Schema({
   health: {
     lastConfigAt: Date,
     lastOrderAt: Date,
+    // Signed requests of an external page, and its last verified order sync.
+    lastRequestAt: Date,
+    lastSyncAt: Date,
+    lastTestOrderAt: Date,
     lastErrorAt: Date,
     lastError: String,
   },

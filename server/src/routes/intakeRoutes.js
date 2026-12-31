@@ -3,12 +3,10 @@ import { rateLimit } from "express-rate-limit";
 import { MetaWorkspace, ShopifyWebhookDelivery } from "../models/meta.js";
 import { Order, OrderEvent } from "../models/index.js";
 import { AppError } from "../errors.js";
-import {
-  authenticateIntake,
-  createIntakeOrder,
-  intakeReceipt,
-  publicIntakeConfig,
-} from "../services/intake/intakeService.js";
+import { requireLiveIntake, verifyIntake } from "../services/intake/intakeService.js";
+import { ENDPOINTS } from "../services/intake/intakeContract.js";
+import { executeEndpoint } from "../modules/landing/external/api.js";
+import { recordRequest } from "../modules/landing/external/log.js";
 import { verifyShopifyWebhook } from "../services/shopify/shopifySync.js";
 import { withOrganization } from "../core/tenancy/context.js";
 import { LEGACY_ORGANIZATION_ID } from "../core/tenancy/legacy.js";
@@ -16,8 +14,17 @@ import { LEGACY_ORGANIZATION_ID } from "../core/tenancy/legacy.js";
 // Landing-page servers only. Mounted before CORS, JSON parsing, the browser
 // Origin check and CRM authentication: requests are authenticated by HMAC.
 export const intakeRoutes = Router();
+const limiter = (limit) =>
+  rateLimit({
+    windowMs: 60000, limit: process.env.NODE_ENV === "test" ? 1000 : limit, standardHeaders: true, legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ code: "RATE_LIMITED", message: "Too many requests. Retry after the time in the Retry-After header." }),
+  });
+// Anonymous statistics have their own allowance, so a busy page never uses
+// up the one of its orders.
+const general = limiter(240);
+const statistics = limiter(600);
 intakeRoutes.use(
-  rateLimit({ windowMs: 60000, limit: process.env.NODE_ENV === "test" ? 1000 : 120, standardHeaders: true, legacyHeaders: false }),
+  (req, res, next) => (req.path === "/events" ? statistics : general)(req, res, next),
   express.raw({ type: "application/json", limit: "16kb" }),
   (_req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -31,32 +38,52 @@ const json = (req) => {
     throw new AppError("Malformed JSON.", 400, "INTAKE_INVALID");
   }
 };
-const touch = (found, field) =>
-  MetaWorkspace.updateOne(
-    { _id: found.workspace._id, "pages._id": found.page._id },
-    { $set: { [`pages.$.health.${field}`]: new Date() } },
-  ).catch(() => {});
 
-intakeRoutes.get("/config", async (req, res) => {
-  const found = await authenticateIntake(req);
-  await touch(found, "lastConfigAt");
-  res.json(publicIntakeConfig(found));
-});
-intakeRoutes.post("/orders", async (req, res) => {
-  const found = await authenticateIntake(req);
-  const result = await createIntakeOrder(found, json(req), req.get("Idempotency-Key"));
-  res.status(result.created ? 201 : 200).json(intakeReceipt(result));
-});
-// Narrow error contract for page servers: no stack, no internal detail.
-intakeRoutes.use((error, req, res, _next) => {
-  const status = error.status >= 400 && error.status < 500 ? error.status : 503;
-  if (status === 503) console.error("[INTAKE] Order intake failed", error.name, error.code || "");
-  res.status(status).json({
-    code: error.code || "INTAKE_ERROR",
-    ...(error.errors ? { errors: error.errors } : {}),
-    ...(error.quote ? { quote: error.quote } : {}),
-    ...(status < 500 ? { message: error.message } : {}),
+// Every endpoint of the contract, and nothing else.
+for (const endpoint of ENDPOINTS)
+  intakeRoutes[endpoint.method.toLowerCase()](endpoint.path, async (req, res) => {
+    const started = Date.now();
+    const log = (status, extra) =>
+      recordRequest({ endpoint: endpoint.id, method: req.method, path: req.path, status, ms: Date.now() - started, requestId: req.id, ...extra });
+    let found;
+    try {
+      found = await verifyIntake(req);
+      // Pages connected through Settings → Meta Tracking keep the historical
+      // contract: nothing is readable while their intake is off.
+      if (!found.external) requireLiveIntake(found);
+      const { status, body } = await executeEndpoint(endpoint.id, found, {
+        params: req.params, query: req.query, body: endpoint.method === "GET" ? {} : json(req), idempotencyKey: req.get("Idempotency-Key"),
+      });
+      if (endpoint.id === "config")
+        await MetaWorkspace.updateOne(
+          { _id: found.workspace._id, "pages._id": found.page._id },
+          { $set: { "pages.$.health.lastConfigAt": new Date() } },
+        ).catch(() => {});
+      res.status(status).json(body);
+      await log(status, { found, kind: endpoint.changes ? "PRODUCTION" : "CONNECTION" });
+    } catch (error) {
+      const status = sendError(error, res);
+      await log(status, { found, landingPageId: error.landingPageId, error: { code: error.code || "INTAKE_ERROR", reason: status < 500 || error.status === 503 ? error.reason || error.message : "Internal error" } });
+    }
   });
+
+// Narrow error contract for page servers: no stack, no internal detail.
+function sendError(error, res) {
+  const documented = error instanceof AppError && error.status === 503;
+  const status = error.status >= 400 && error.status < 500 ? error.status : 503;
+  if (status === 503 && !documented) console.error("[INTAKE] Request failed", error.name, error.code || "", process.env.NODE_ENV === "test" ? error.stack : "");
+  res.status(status).json({
+    code: status === 503 && !documented ? "INTAKE_ERROR" : error.code || "INTAKE_ERROR",
+    ...(error.errors ? { errors: error.errors } : {}),
+    ...(error.problems ? { details: error.problems.map(({ field, code, message, path }) => ({ field, code, message, path })) } : {}),
+    ...(error.quote ? { quote: error.quote } : {}),
+    ...(status < 500 || documented ? { message: error.message } : {}),
+  });
+  return status;
+}
+intakeRoutes.use((_req, res) => res.status(404).json({ code: "NOT_FOUND", message: "Unknown endpoint." }));
+intakeRoutes.use((error, _req, res, _next) => {
+  sendError(error, res);
 });
 
 // Shopify webhooks: HMAC over the raw body; each delivery processed once.

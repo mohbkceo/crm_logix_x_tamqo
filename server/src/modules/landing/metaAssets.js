@@ -58,6 +58,7 @@ export async function usableDatasets(brandCode, ownWorkspaceId) {
     browserEnabled: profile.browserEnabled,
     serverEnabled: profile.serverEnabled,
     mode: profile.mode,
+    hasCapiToken: Boolean(profile.hasCapiToken),
   }));
 }
 
