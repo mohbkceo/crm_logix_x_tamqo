@@ -94,3 +94,16 @@ test("an unknown amount is not displayed as zero", () => {
   assert.equal(amount(0), "0 DA");
   assert.equal(amount(1500, "EUR"), "1,500 EUR");
 });
+
+test("subscription delivery options round-trip through the wizard and inherit the catalog by default", () => {
+  const c = blank();
+  const plan = catalog[1];
+  for (const mode of [true, false, null]) {
+    c.products = [{ ...newProduct(plan, []), subscriptionShipping: mode }];
+    const { commerce } = updateBody.parse({ version: 1, commerce: commercePatch(c) });
+    const saved = readCommerce({ page: { external: commerce }, record: commerce });
+    assert.equal(saved.products[0].subscriptionShipping, mode);
+    assert.equal(shipsAnything(saved, catalog), mode ?? false);
+    assert.equal(shipsAnything(saved, [{ ...plan, requiresShipping: true }]), mode ?? true);
+  }
+});

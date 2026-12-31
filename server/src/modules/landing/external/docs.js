@@ -79,7 +79,7 @@ export async function exampleRequests(ctx) {
     syncOrder: { body: sync },
     testOrder: { body: Object.values(simulations)[0], simulations },
     events: { body: { events: [{ name: "PageView", newSession: true }, { name: "ViewContent" }], userAgent: "Mozilla/5.0 (example)" } },
-    subscriptionActivated: { body: { externalOrderId: "WEB-10001", subscriptionId: "SUB-10001", activatedAt: "2026-01-15T10:31:00Z", expiresAt: "2027-01-15T10:31:00Z" } },
+    subscriptionActivated: { body: { ...(capabilities.sync ? { externalOrderId: "WEB-10001" } : { reference: "ORD-10001" }), subscriptionId: "SUB-10001", activatedAt: "2026-01-15T10:31:00Z", expiresAt: "2027-01-15T10:31:00Z" } },
   };
 }
 

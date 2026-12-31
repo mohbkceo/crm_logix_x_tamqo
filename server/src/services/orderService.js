@@ -58,7 +58,7 @@ export async function allocateOrderNumber() {
 // Location and delivery are always required in the legacy workspace and
 // whenever an item ships elsewhere.
 const shippingInput = z.object({ location: z.object({}).passthrough(), delivery: z.object({}).passthrough() });
-export async function materialize(input, session, existing, { persistCustomer = true, noDelivery = false } = {}) {
+export async function materialize(input, session, existing, { persistCustomer = true, noDelivery = false, subscriptionShipping } = {}) {
   const legacy = currentIsLegacy();
   const organization = legacy ? null : await Organization.findById(activeOrganizationId()).lean();
   const country = organization?.country || "DZ";
@@ -98,7 +98,7 @@ export async function materialize(input, session, existing, { persistCustomer = 
     }
   }
   const items = [];
-  for (const item of p.items) {
+  for (const [index, item] of p.items.entries()) {
     const old = existing?.items.find(
       (x) =>
         String(x.catalogItemId) === item.catalogItemId &&
@@ -115,6 +115,10 @@ export async function materialize(input, session, existing, { persistCustomer = 
     const price = item.unitPrice ?? old?.unitPrice ?? catalog.price;
     // Historical snapshot: later catalog changes never alter this order.
     const { legacy: legacyItem, ...snapshot } = itemSnapshot(item.business, catalog);
+    // Only the trusted intake plan supplies per-line shipping. Never read it
+    // from order input. Two offers can share a catalog subscription.
+    if (snapshot.productType === "SUBSCRIPTION" && subscriptionShipping?.[index] !== undefined)
+      snapshot.requiresShipping = subscriptionShipping[index];
     const kept = old ? pickSnapshot(old) : {};
     items.push({
       ...item,
@@ -143,8 +147,7 @@ export async function materialize(input, session, existing, { persistCustomer = 
     { upsert: true, new: true, session, runValidators: true },
   ) : await Customer.findOne({ normalizedPhone: phone }).session(session);
   if (!requiresShipping) {
-    // Digital products, services and subscriptions: no address, courier or
-    // delivery fee is required.
+    // Orders without a parcel do not need an address or courier.
     const deliveryCharged = p.deliveryCharged ?? 0;
     return {
       customerId: person?._id || existing?.customerId,
@@ -250,7 +253,7 @@ export const productionTracking = (items) =>
 export async function createOrder(input, actor = "admin", { notify = false, expectedImages = 0, intake = null, onCreated } = {}) {
   const orderNumber = await allocateOrderNumber();
   return transaction(async (session) => {
-    const data = await materialize(input, session, undefined, { noDelivery: intake?.noDelivery });
+    const data = await materialize(input, session, undefined, { noDelivery: intake?.noDelivery, subscriptionShipping: intake?.subscriptionShipping });
     if (intake) intake.validate?.(data);
     const held = Boolean(intake) && intake.hold !== false;
     const paid = Boolean(intake) && !held;

@@ -31,9 +31,10 @@ export function CommerceForm({ value, onChange, options, currency, objective, di
         </div>
       </Panel>
       {ships && (
-        <Panel title="Shipping" subtitle={agency ? `Rates and availability come from ${agency.name}.` : "No delivery agency serves this brand yet. Fees will be confirmed by phone."}>
+        <Panel title="Shipping" subtitle={agency ? `Rates and availability come from ${agency.name}.` : "Assign an active delivery agency to this brand before accepting shipped orders."}>
           <div className="xl-body">
             <label className="switch-field"><input type="checkbox" disabled={disabled} checked={s.enabled} onChange={(e) => setShipping({ enabled: e.target.checked })} /> Ship the products of this page</label>
+            {!s.enabled && <small className="muted">Shipping is off for this page. The form and integration prompt will omit wilaya, commune and delivery fees.</small>}
             {s.enabled && (
               <>
                 <div className="form-grid">
@@ -172,6 +173,18 @@ function ProductPicker({ value, onChange, options, currency, disabled }) {
                       {!disabled && <button type="button" className="icon-button" aria-label={`Remove ${name}`} onClick={() => remove(index)}><Trash2 size={15} /></button>}
                     </div>
                   </div>
+                  {item?.canOverrideShipping && (
+                    <label className="xl-subscription-delivery">
+                      Subscription delivery
+                      <select aria-label={`Subscription delivery for ${name}`} disabled={disabled}
+                        value={p.subscriptionShipping == null ? "catalog" : p.subscriptionShipping ? "ship" : "digital"}
+                        onChange={(e) => update(index, { subscriptionShipping: e.target.value === "catalog" ? null : e.target.value === "ship" })}>
+                        <option value="catalog">Catalog default ({item.requiresShipping ? "ship" : "digital"})</option>
+                        <option value="ship">Ship an activation card</option>
+                        <option value="digital">Digital only</option>
+                      </select>
+                    </label>
+                  )}
                   {expanded && <ProductOptions product={p} item={item} shopify={value.routing.shopifyEnabled} disabled={disabled} onChange={(patch) => update(index, patch)} />}
                 </li>
               );
@@ -228,7 +241,7 @@ function ProductOptions({ product: p, item, shopify, disabled, onChange }) {
         </div>
         <label className="check-row span-2"><input type="checkbox" disabled={disabled} checked={p.active} onChange={(e) => onChange({ active: e.target.checked })} /> Available on this page</label>
       </div>
-      <p className="muted">{item ? (item.requiresShipping ? "Shipped to the customer." : "Not shipped: no address or delivery fee is requested.") : "This product is no longer active in the catalog. Remove it here or restore it there."}</p>
+      {!item?.canOverrideShipping && <p className="muted">{item ? (item.requiresShipping ? "Shipped to the customer." : "No address or delivery fee is requested.") : "This product is no longer active in the catalog. Remove it here or restore it there."}</p>}
     </div>
   );
 }

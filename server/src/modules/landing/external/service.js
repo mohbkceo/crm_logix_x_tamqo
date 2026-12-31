@@ -55,6 +55,7 @@ const productBody = z.object({
   key: z.string().trim().regex(INTEGRATION_KEY, "Use letters, digits, colon or dash in product keys.").optional(),
   catalogItemId: oid,
   variantId: oid.nullable().optional(),
+  subscriptionShipping: z.boolean().nullable().optional(),
   label: z.string().trim().max(120).default(""),
   description: z.string().trim().max(500).default(""),
   images: z.array(z.url({ protocol: /^https$/ }).max(500)).max(8).default([]),
@@ -210,6 +211,7 @@ async function mapProducts(page, products, previous) {
   for (const p of products) {
     const item = await catalogModelFor(page.brandCode).findOne({ _id: p.catalogItemId, ...catalogFilter(page.brandCode) }).lean();
     assert(item, "Choose products of this page's brand.");
+    assert(p.subscriptionShipping == null || item.productType === "SUBSCRIPTION", "Only a subscription can override its delivery mode.");
     const variant = p.variantId ? activeVariant(item, p.variantId) : null;
     assert(!p.variantId || variant, `Choose an available variant of ${item.name}.`);
     let key = p.key || previous.find((x) => String(x.catalogItemId) === p.catalogItemId && String(x.variantId || "") === String(p.variantId || "") && !taken.includes(x.key))?.key;
@@ -217,6 +219,7 @@ async function mapProducts(page, products, previous) {
     if (!p.key) taken.push(key);
     result.push({
       key, catalogItemId: p.catalogItemId, variantId: p.variantId || undefined, label: p.label, description: p.description,
+      subscriptionShipping: p.subscriptionShipping ?? undefined,
       images: p.images.length ? p.images : undefined, unitPrice: p.unitPrice ?? undefined,
       minQuantity: p.minQuantity ?? undefined, maxQuantity: p.maxQuantity ?? undefined, active: p.active, shopifyVariantId: p.shopifyVariantId,
     });
@@ -451,6 +454,7 @@ export async function externalOptions(brandCode, organizationId) {
       _id: i._id, name: i.name, description: i.description || "", sku: i.sku || "", price: i.price, currency: i.currency || "DZD",
       type: i.productType || (i.durationDays ? "SUBSCRIPTION" : "PHYSICAL"),
       requiresShipping: legacyShips ?? Boolean(i.fulfillment?.requiresShipping),
+      canOverrideShipping: !organization.legacy && i.productType === "SUBSCRIPTION",
       images: (i.images || []).map((x) => x.url).filter(Boolean),
       variants: (i.variants || []).filter((v) => v.active !== false).map((v) => ({ _id: v._id, name: v.name, price: v.price ?? null })),
     })),

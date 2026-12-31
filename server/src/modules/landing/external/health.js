@@ -36,7 +36,7 @@ export async function healthOf(ctx) {
       : available.some((p) => p.currency !== ctx.currency) ? row("pricing", "Pricing", "WARNING", `Some catalog prices are not in ${ctx.currency}.`)
       : row("pricing", "Pricing", available.length ? "OK" : "OFF", { ERP: "ERP prices apply.", EXTERNAL: "The website's prices apply.", SYNCED: "Both prices must match." }[settings.pricingOwner]),
     !capabilities.shipping ? row("shipping", "Shipping", "OFF", "No product of this page is shipped.")
-      : !ctx.agency ? row("shipping", "Shipping", "WARNING", "No delivery agency serves this brand. Fees are unknown and confirmed by phone.")
+      : !ctx.agency ? row("shipping", "Shipping", "ERROR", "Assign an active delivery agency to this brand before accepting shipped orders.")
       : !states.some((s) => s !== "UNAVAILABLE") ? row("shipping", "Shipping", "ERROR", "No wilaya can be delivered with these rules.")
       : unknown ? row("shipping", "Shipping", "WARNING", `${unknown} wilaya(s) have a method without a known fee.`)
       : row("shipping", "Shipping", "OK", `${table.length} wilayas with ${ctx.agency.name}.`),

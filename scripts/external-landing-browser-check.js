@@ -140,6 +140,17 @@ try {
   for (const name of ["Annual Subscription", "QR Activation Card"]) {
     await page.getByLabel("Search the catalog").fill(name.slice(0, 6));
     await page.locator(".xl-results").getByRole("button", { name }).click();
+    if (name === "Annual Subscription") {
+      const delivery = page.getByLabel("Subscription delivery for Annual Subscription");
+      await expect(delivery).toHaveValue("catalog");
+      const shipping = page.getByLabel("Ship the products of this page");
+      await expect(shipping).toHaveCount(0);
+      await delivery.selectOption("ship");
+      await expect(shipping).toBeChecked();
+      await expect(page.locator("summary", { hasText: "Checkout form" })).toContainText("Wilaya, Commune");
+      await delivery.selectOption("digital");
+      await expect(shipping).toHaveCount(0);
+    }
   }
   await expect(page.getByText("annual-subscription", { exact: true })).toBeVisible();
   await page.getByRole("radio", { name: /Hybrid/ }).check();
@@ -149,6 +160,7 @@ try {
   await expect(page.getByRole("row", { name: /Annual offer/ })).toContainText("Draft");
   await page.getByRole("link", { name: "Annual offer" }).click();
   await expect(page.getByLabel("Page price of QR Activation Card")).toHaveValue("2400");
+  await expect(page.getByLabel("Subscription delivery for Annual Subscription")).toHaveValue("digital");
   await expect(page.getByRole("radio", { name: /Hybrid/ })).toBeChecked();
   await page.locator("summary", { hasText: "Wilayas and page fees" }).click();
   await page.getByLabel("Add a page fee").selectOption("16");

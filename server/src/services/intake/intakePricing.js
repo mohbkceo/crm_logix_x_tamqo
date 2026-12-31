@@ -20,8 +20,12 @@ export async function deliveryAgencyFor(business) {
 export const unavailableMethods = ({ homePrice, deskPrice }) =>
   homePrice > 0 && deskPrice === 0 ? ["desk"] : deskPrice > 0 && homePrice === 0 ? ["home"] : [];
 // Whether an item needs a delivery address and a courier.
-export const itemShips = (business, catalog) =>
-  currentIsLegacy() ? business === "LOGIX" : Boolean(catalog?.fulfillment?.requiresShipping);
+export function itemShips(business, catalog, mapping) {
+  if (currentIsLegacy()) return business === "LOGIX";
+  if (catalog?.productType === "SUBSCRIPTION" && mapping?.subscriptionShipping != null)
+    return mapping.subscriptionShipping;
+  return Boolean(catalog?.fulfillment?.requiresShipping);
+}
 
 export const priceMoved = (quote) =>
   Object.assign(new AppError("The price changed. Reload the offer.", 409, "INTAKE_PRICE"), { quote });
@@ -99,7 +103,7 @@ export async function priceRequest({ page, external, business }, body, { lead = 
     } else if (external && !sameMoney(line.unitPrice, price)) stale.push({ key: line.key, sent: line.unitPrice, current: price });
     lines.push({
       mapping, catalog, variant, quantity: line.quantity, unitPrice, referencePrice: reference, erpPrice: price,
-      subtotal: round(unitPrice * line.quantity), ships: itemShips(business, catalog),
+      subtotal: round(unitPrice * line.quantity), ships: itemShips(business, catalog, external ? mapping : undefined),
     });
   }
   const itemsTotal = round(lines.reduce((sum, i) => sum + i.subtotal, 0));

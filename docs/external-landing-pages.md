@@ -35,6 +35,23 @@ works before that.
 Changes are saved automatically in the wizard. Leaving and returning resumes at
 the last step.
 
+## Shipping a subscription card
+
+In **Products and shipping**, choose **Ship an activation card** under the
+subscription. Leave **Ship the products of this page** on, choose home or
+stop desk delivery, and check the brand’s agency and rates. The form and
+generated prompt will include wilaya, commune, delivery method and quotes.
+A free shipment still needs an address. Test the website with a simulated
+order before activating it. Regenerate any saved custom prompt after
+reviewing your edits.
+
+This choice applies to that offer only. **Digital only** excludes delivery
+even if the catalog normally ships the plan. **Catalog default** uses
+**Products & services → Ship a physical item with this subscription**.
+Existing plans remain digital unless you opt in. A shipped subscription
+keeps its duration and activation endpoint. Shipping and activation are
+separate operations.
+
 ## Who decides what
 
 | Setting | ERP managed | External managed | Hybrid / Synchronized |

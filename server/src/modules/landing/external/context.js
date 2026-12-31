@@ -66,6 +66,7 @@ async function loadProducts(brandCode, page, settings) {
   return Promise.all(
     (page.products || []).map(async (mapping) => {
       const item = await resolveCatalogItem(brandCode, String(mapping.catalogItemId), { allowInactive: true }).catch(() => null);
+      const ships = Boolean(item) && itemShips(brandCode, item, mapping);
       const variantMissing = Boolean(item && mapping.variantId && !activeVariant(item, mapping.variantId));
       const available = Boolean(item?.active) && mapping.active !== false && !variantMissing;
       const { variant, reference, price } = item ? mappedPrice(mapping, item) : { reference: null, price: mapping.unitPrice ?? null };
@@ -80,8 +81,8 @@ async function loadProducts(brandCode, page, settings) {
         currency: item?.currency || settings.currency || "DZD",
         minQuantity: mapping.minQuantity || 1,
         maxQuantity: mapping.maxQuantity || 100,
-        requiresShipping: Boolean(item) && itemShips(brandCode, item) && settings.shipping?.enabled !== false,
-        ships: Boolean(item) && itemShips(brandCode, item),
+        requiresShipping: ships && settings.shipping?.enabled !== false,
+        ships,
         type: item?.productType || (item?.durationDays ? "SUBSCRIPTION" : "PHYSICAL"),
         durationDays: item?.subscription?.durationDays || item?.durationDays || null,
         available,
