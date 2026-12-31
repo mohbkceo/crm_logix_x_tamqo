@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, useApi, useConfig, money } from "../api";
-import { P, can, useUser, Can } from "../access";
+import { P, can, hasBusinessAccess, useUser, Can } from "../access";
+import { organizationBrands, brandLabel } from "../app/providers/OrganizationContext";
 import { PageHeader, DataTable, Field, Modal, ErrorBox } from "../components";
 export function Agencies({ heading }) {
   const user = useUser(),
@@ -10,6 +11,7 @@ export function Agencies({ heading }) {
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
+  const brands = organizationBrands().filter((b) => hasBusinessAccess(user, b));
   async function save(e) {
     e.preventDefault();
     setBusy(true);
@@ -72,7 +74,8 @@ export function Agencies({ heading }) {
                 name: "",
                 code: "",
                 active: true,
-                businesses: [],
+                // A single brand is the only possible choice.
+                businesses: brands.length === 1 ? brands : [],
                 integrationType: "MANUAL",
                 apiProvider: "MANUAL",
                 config: {},
@@ -101,7 +104,7 @@ export function Agencies({ heading }) {
           {
             key: "businesses",
             label: "Businesses",
-            render: (r) => r.businesses.join(", "),
+            render: (r) => r.businesses.map(brandLabel).join(", "),
           },
           {
             key: "integrationType", label: "Integration",
@@ -191,36 +194,28 @@ export function Agencies({ heading }) {
                 />
               </Field>
             ))}
-            <Field label="Businesses">
-              <div>
-                {["LOGIX", "TAMQO"]
-                  .filter(
-                    (b) =>
-                      user.role === "SUPER_ADMIN" ||
-                      user.businessAccess.includes(b),
-                  )
-                  .map((b) => (
-                    <label key={b}>
-                      <input
-                        type="checkbox"
-                        disabled={
-                          !can(user, P.deliveryAgencies.assignBusinesses)
-                        }
-                        checked={editing.businesses.includes(b)}
-                        onChange={(e) =>
-                          setEditing({
-                            ...editing,
-                            businesses: e.target.checked
-                              ? [...editing.businesses, b]
-                              : editing.businesses.filter((x) => x !== b),
-                          })
-                        }
-                      />
-                      {b}
-                    </label>
-                  ))}
-              </div>
-            </Field>
+            <fieldset>
+              <legend>Businesses</legend>
+              {brands.map((b) => (
+                <label key={b}>
+                  <input
+                    type="checkbox"
+                    disabled={!can(user, P.deliveryAgencies.assignBusinesses)}
+                    checked={editing.businesses.includes(b)}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        businesses: e.target.checked
+                          ? [...editing.businesses, b]
+                          : editing.businesses.filter((x) => x !== b),
+                      })
+                    }
+                  />
+                  {brandLabel(b)}
+                </label>
+              ))}
+              {!brands.length && <p>No brand is available to you in this organization.</p>}
+            </fieldset>
             <Field label="Integration">
               <select
                 value={editing.integrationType}

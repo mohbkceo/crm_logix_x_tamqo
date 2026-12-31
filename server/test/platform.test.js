@@ -179,6 +179,18 @@ test("the universal catalog applies product-type rules", async () => {
   assert.ok(!legacyCatalog.some((i) => i.name === "Desk lamp"));
 });
 
+test("delivery agencies are assigned to the organization's own brands", async () => {
+  const agency = { name: "Atlas Courier", code: "ATLAS-COURIER", integrationType: "API", apiProvider: "ABEX", businesses: ["ATLAS"] };
+  const session = ok(await shopOwner.get("/api/auth/session"));
+  assert.ok(session.organization.brands.some((b) => b.code === "ATLAS"));
+  const created = ok(await shopOwner.post("/api/delivery-agencies").send(agency), 201);
+  assert.deepEqual(created.businesses, ["ATLAS"]);
+  // Brands of another organization are refused, and the agency stays private.
+  assert.equal((await shopOwner.post("/api/delivery-agencies").send({ ...agency, code: "OTHER", businesses: ["LOGIX"] })).status, 403);
+  assert.ok(!ok(await legacyAdmin.get("/api/delivery-agencies")).some((a) => a._id === created._id));
+  ok(await shopOwner.delete("/api/delivery-agencies/" + created._id), 204);
+});
+
 let shopOrder, digitalOrder;
 test("organizations create orders without business-specific code: shipped and digital", async () => {
   const wilaya = await withOrganization(shop._id, () => Wilaya.findOne({ agencyId: "16" }).lean());
